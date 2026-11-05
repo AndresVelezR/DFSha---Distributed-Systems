@@ -58,25 +58,25 @@ class ControlFailoverTest(ClientTestCase):
     def test_follows_leader_hint_and_remembers_success(self):
         error = dfsha.DfshaHttpError(503, '{"error":"not leader","leader":"https://control-2:8000"}')
         with mock.patch.object(self.client, "_request", side_effect=[error, {"ok": True}]) as request:
-            self.assertEqual(self.client._control("GET", "/fs/stat"), {"ok": True})
+            self.assertEqual(self.client._request_controlnode("GET", "/fs/stat"), {"ok": True})
         self.assertEqual(request.call_count, 2)
         self.assertEqual(self.client.control_url, "https://control-2:8000")
 
     def test_network_failure_uses_next_control(self):
         with mock.patch.object(self.client, "_request", side_effect=[TimeoutError(), {"ok": True}]) as request:
-            self.client._control("GET", "/fs/stat")
+            self.client._request_controlnode("GET", "/fs/stat")
         self.assertEqual(request.call_args_list[1].args[1], "https://control-2:8000/fs/stat")
 
     def test_unauthorized_never_retries_other_control(self):
         with mock.patch.object(self.client, "_request", side_effect=dfsha.DfshaHttpError(401, "expired")) as request:
             with self.assertRaises(dfsha.DfshaHttpError):
-                self.client._control("GET", "/fs/stat")
+                self.client._request_controlnode("GET", "/fs/stat")
         self.assertEqual(request.call_count, 1)
 
 
 class SessionAndPathsTest(ClientTestCase):
     def test_cd_validates_and_persists_relative_directory(self):
-        with mock.patch.object(self.client, "_control", return_value={"type": "dir"}):
+        with mock.patch.object(self.client, "_request_controlnode", return_value={"type": "dir"}):
             self.client.cd("/docs")
             self.client.cd("reports")
         restored = dfsha.DfshaClient(quiet=True)
@@ -85,14 +85,14 @@ class SessionAndPathsTest(ClientTestCase):
         self.assertEqual(restored.path("/a.txt"), "/a.txt")
 
     def test_cd_file_does_not_change_cwd(self):
-        with mock.patch.object(self.client, "_control", return_value={"type": "file"}):
+        with mock.patch.object(self.client, "_request_controlnode", return_value={"type": "file"}):
             with self.assertRaises(ValueError):
                 self.client.cd("file")
         self.assertEqual(self.client.cwd, "/")
 
     def test_login_saves_token_privately_without_printing_it(self):
         output = io.StringIO()
-        with mock.patch.object(self.client, "_control", return_value={"token": "session-secret"}):
+        with mock.patch.object(self.client, "_request_controlnode", return_value={"token": "session-secret"}):
             with contextlib.redirect_stdout(output):
                 response = self.client.login("alice", "password")
         self.assertNotIn("session-secret", output.getvalue())
@@ -105,7 +105,7 @@ class SessionAndPathsTest(ClientTestCase):
     def test_login_change_user_resets_cwd_and_handles(self):
         self.client.cwd, self.client.handles = "/old", {"old": {"mode": "w"}}
         self.client.session["username"] = "alice"
-        with mock.patch.object(self.client, "_control", return_value={"token": "new-token"}):
+        with mock.patch.object(self.client, "_request_controlnode", return_value={"token": "new-token"}):
             self.client.login("bob", "password")
         self.assertEqual((self.client.cwd, self.client.handles), ("/", {}))
 
@@ -237,7 +237,7 @@ class WriteAndUploadTest(ClientTestCase):
                 self.assertEqual(block["targets"][0]["token"], "renewed")
             return {"index": block["index"], "block_id": "hash", "size": 4, "stored_on": ["dn1"]}
         with mock.patch("dfsha.UPLOAD_RENEW_SECONDS", 0.001):
-            with mock.patch.object(self.client, "_control", side_effect=control):
+            with mock.patch.object(self.client, "_request_controlnode", side_effect=control):
                 with mock.patch.object(self.client, "_upload_block", side_effect=upload):
                     self.assertEqual(self.client.put(local, "/data", workers=1), {"ok": True})
         self.assertIn("/files/upload/renew", routes)
@@ -341,12 +341,12 @@ class ExpiredReservationTest(unittest.TestCase):
         self.client = dfsha.DfshaClient("http://controlnode:8000")
 
     def test_requests_a_new_plan_once_when_commit_returns_410(self):
-        with mock.patch.object(self.client, "_put_once", side_effect=[dfsha.DfshaHttpError(410, "reserva vencida"), None]) as put_once:
+        with mock.patch.object(self.client, "_upload_file_attempt", side_effect=[dfsha.DfshaHttpError(410, "reserva vencida"), None]) as put_once:
             self.client.put("local.bin", "/remoto.bin")
         self.assertEqual(put_once.call_count, 2)
 
     def test_other_server_errors_are_not_retried(self):
-        with mock.patch.object(self.client, "_put_once", side_effect=dfsha.DfshaHttpError(409, "reserva activa")) as put_once:
+        with mock.patch.object(self.client, "_upload_file_attempt", side_effect=dfsha.DfshaHttpError(409, "reserva activa")) as put_once:
             with self.assertRaises(dfsha.DfshaHttpError):
                 self.client.put("local.bin", "/remoto.bin")
         self.assertEqual(put_once.call_count, 1)

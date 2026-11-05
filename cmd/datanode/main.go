@@ -25,11 +25,11 @@ type Node struct {
 	Config      common.Config
 	Client      *http.Client
 
-	storageMu sync.Mutex              // protege la decisión de escribir, la publicación y los borrados
-	pending   int64                   // bytes reservados por escrituras en curso, bajo storageMu
-	cacheMu   sync.Mutex              // protege verified; nunca se toma durante un descifrado
-	verified  map[string]verifiedFile // bloques ya verificados, ver inventoryLocked
-	ownersMu  sync.Mutex              // protege el registro de autoría, ver ownership.go
+	storageMu          sync.Mutex              // protege la decisión de escribir, la publicación y los borrados
+	reservedWriteBytes int64                   // bytes reservados por escrituras en curso, bajo storageMu
+	cacheMu            sync.Mutex              // protege verified; nunca se toma durante un descifrado
+	verified           map[string]verifiedFile // bloques ya verificados, ver scanBlockInventory
+	ownersMu           sync.Mutex              // protege el registro de autoría, ver ownership.go
 }
 
 type blockInfo struct {

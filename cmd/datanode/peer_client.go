@@ -14,7 +14,7 @@ import (
 	"dfsha/internal/common"
 )
 
-func (n *Node) targets(r *http.Request, id string, size int64) ([]forwardTarget, error) {
+func (n *Node) parseReplicaTargets(r *http.Request, id string, size int64) ([]forwardTarget, error) {
 	var targets []forwardTarget
 	header := strings.TrimSpace(r.Header.Get("X-Forward-To"))
 	if header == "" {

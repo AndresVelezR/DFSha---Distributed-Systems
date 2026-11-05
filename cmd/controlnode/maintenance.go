@@ -98,7 +98,7 @@ func (s *Server) refreshInventories() []*NodeInfo {
 }
 
 func (s *Server) inventory(n *NodeInfo) bool {
-	resp, e := s.internal(s.quickClient, "GET", n.URL+"/inventory", nil, nil)
+	resp, e := s.sendClusterRequest(s.quickClient, "GET", n.URL+"/inventory", nil, nil)
 	if e != nil {
 		return false
 	}
@@ -334,7 +334,7 @@ func (s *Server) collectOrphans(refs map[string]StoredBlock, nodes []*NodeInfo) 
 // copyBlock le ordena al DataNode src que copie el bloque a dst, y confirma
 // con dst que la copia quedó íntegra antes de contarla.
 func (s *Server) copyBlock(src, dst *NodeInfo, b StoredBlock) bool {
-	resp, e := s.internal(s.client, "POST", src.URL+"/blocks/"+b.BlockID+"/replicate", map[string]any{"target": Target{Node: dst.NodeID, URL: dst.URL}}, nil)
+	resp, e := s.sendClusterRequest(s.client, "POST", src.URL+"/blocks/"+b.BlockID+"/replicate", map[string]any{"target": Target{Node: dst.NodeID, URL: dst.URL}}, nil)
 	if e != nil {
 		return false
 	}
@@ -351,7 +351,7 @@ func (s *Server) copyBlock(src, dst *NodeInfo, b StoredBlock) bool {
 }
 
 func (s *Server) deleteBlock(n *NodeInfo, id string) bool {
-	resp, e := s.internal(s.quickClient, "DELETE", n.URL+"/blocks/"+id, nil, nil)
+	resp, e := s.sendClusterRequest(s.quickClient, "DELETE", n.URL+"/blocks/"+id, nil, nil)
 	if e != nil {
 		return false
 	}
@@ -363,8 +363,8 @@ func (s *Server) deleteBlock(n *NodeInfo, id string) bool {
 	return true
 }
 
-// internal hace una petición entre nodos autenticada con la clave del clúster.
-func (s *Server) internal(client *http.Client, method, url string, body any, headers map[string]string) (*http.Response, error) {
+// sendClusterRequest hace una petición entre nodos autenticada con la clave del clúster.
+func (s *Server) sendClusterRequest(client *http.Client, method, url string, body any, headers map[string]string) (*http.Response, error) {
 	var b bytes.Buffer
 	if body != nil {
 		_ = json.NewEncoder(&b).Encode(body)

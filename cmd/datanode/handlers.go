@@ -106,7 +106,7 @@ func (n *Node) putBlock(w http.ResponseWriter, r *http.Request, id string, claim
 		fail(w, http.StatusConflict, "SHA-256 no coincide")
 		return
 	}
-	targets, err := n.targets(r, id, int64(len(plain)))
+	targets, err := n.parseReplicaTargets(r, id, int64(len(plain)))
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return

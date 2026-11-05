@@ -186,7 +186,7 @@ class DfshaClient:
         except urllib.error.HTTPError as error:
             raise DfshaHttpError(error.code, error.read().decode(errors="replace")) from error
 
-    def _control(self, method, endpoint, query=None, json_body=None, timeout=CONTROL_TIMEOUT_SECONDS):
+    def _request_controlnode(self, method, endpoint, query=None, json_body=None, timeout=CONTROL_TIMEOUT_SECONDS):
         suffix = endpoint + ("?" + urllib.parse.urlencode(query) if query else "")
         last_error = None
         # Durante una elección no hay líder por unos segundos: se espera
@@ -236,7 +236,7 @@ class DfshaClient:
     def login(self, username, password=None):
         if password is None:
             password = getpass.getpass("Contraseña DFSha: ")
-        response = self._control("POST", "/auth/login", json_body={"username": username, "password": password})
+        response = self._request_controlnode("POST", "/auth/login", json_body={"username": username, "password": password})
         self.token = response["token"]
         if self.session.get("username") != username:
             self.cwd, self.handles = "/", {}
@@ -246,38 +246,38 @@ class DfshaClient:
         return {"username": username, "session": self.session_file}
 
     def ls(self, path="."):
-        result = self._control("GET", "/fs/ls", query={"path": self.path(path)})
+        result = self._request_controlnode("GET", "/fs/ls", query={"path": self.path(path)})
         self._print(result)
         return result
 
     def mkdir(self, path):
-        result = self._control("POST", "/fs/mkdir", json_body={"path": self.path(path)})
+        result = self._request_controlnode("POST", "/fs/mkdir", json_body={"path": self.path(path)})
         self._print(result)
         return result
 
     def rmdir(self, path):
-        result = self._control("DELETE", "/fs/rmdir", query={"path": self.path(path)})
+        result = self._request_controlnode("DELETE", "/fs/rmdir", query={"path": self.path(path)})
         self._print(result)
         return result
 
     def rm(self, path):
-        result = self._control("DELETE", "/fs/rm", query={"path": self.path(path)})
+        result = self._request_controlnode("DELETE", "/fs/rm", query={"path": self.path(path)})
         self._print(result)
         return result
 
     def mv(self, src, dst):
-        result = self._control("POST", "/fs/mv", json_body={"src": self.path(src), "dst": self.path(dst)})
+        result = self._request_controlnode("POST", "/fs/mv", json_body={"src": self.path(src), "dst": self.path(dst)})
         self._print(result)
         return result
 
     def stat(self, path):
-        result = self._control("GET", "/fs/stat", query={"path": self.path(path)})
+        result = self._request_controlnode("GET", "/fs/stat", query={"path": self.path(path)})
         self._print(result)
         return result
 
     def cd(self, path="/"):
         absolute = self.path(path)
-        result = self._control("GET", "/fs/stat", query={"path": absolute})
+        result = self._request_controlnode("GET", "/fs/stat", query={"path": absolute})
         if result.get("type") not in ("dir", "directory") and not result.get("is_dir"):
             raise ValueError("cd requiere un directorio")
         self.cwd = absolute
@@ -286,7 +286,7 @@ class DfshaClient:
         return self.cwd
 
     def status(self):
-        result = self._control("GET", "/cluster/status")
+        result = self._request_controlnode("GET", "/cluster/status")
         self._print(result)
         return result
 
@@ -295,21 +295,21 @@ class DfshaClient:
         positive_workers(workers)
         try:
             if handle:
-                return self._put_once(local_path, remote_path, workers, handle)
-            return self._put_once(local_path, remote_path, workers)
+                return self._upload_file_attempt(local_path, remote_path, workers, handle)
+            return self._upload_file_attempt(local_path, remote_path, workers)
         except DfshaHttpError as error:
             if error.status != 410 or handle:
                 raise
             self._progress("La reserva venció; se pide un plan nuevo una vez")
-            return self._put_once(local_path, remote_path, workers)
+            return self._upload_file_attempt(local_path, remote_path, workers)
 
-    def _put_once(self, local_path, remote_path, workers, handle=None):
+    def _upload_file_attempt(self, local_path, remote_path, workers, handle=None):
         before = os.stat(local_path)
         digest = file_sha256(local_path)
         body = {"path": self.path(remote_path), "size": before.st_size, "sha256": digest}
         if handle:
             body["handle"] = handle
-        plan = self._control("POST", "/files/upload/plan", json_body=body)
+        plan = self._request_controlnode("POST", "/files/upload/plan", json_body=body)
         block_size = plan["block_size"]
         if not isinstance(block_size, int) or not 0 < block_size <= MAX_BLOCK_SIZE:
             raise RuntimeError("tamaño de bloque inválido en el plan")
@@ -323,7 +323,7 @@ class DfshaClient:
         def renew():
             while not stop_renewal.wait(UPLOAD_RENEW_SECONDS):
                 try:
-                    fresh = self._control("POST", "/files/upload/renew", json_body={"upload_id": plan["upload_id"]}, timeout=10)
+                    fresh = self._request_controlnode("POST", "/files/upload/renew", json_body={"upload_id": plan["upload_id"]}, timeout=10)
                     if fresh["upload_id"] != plan["upload_id"] or fresh["block_size"] != block_size:
                         raise RuntimeError("la renovación cambió la identidad de la reserva")
                     with reservation_lock:
@@ -356,12 +356,12 @@ class DfshaClient:
                 if renewal_errors:
                     raise renewal_errors[0]
             stored_blocks.sort(key=lambda block: block["index"])
-            commit = self._control("POST", "/files/upload/commit", json_body={
+            commit = self._request_controlnode("POST", "/files/upload/commit", json_body={
                 "upload_id": plan["upload_id"], "blocks": stored_blocks, "sha256": digest,
             })
         except Exception:
             try:
-                self._control("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
+                self._request_controlnode("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
             except Exception:
                 pass  # Conservar el error original; la reserva tiene vencimiento.
             raise
@@ -409,7 +409,7 @@ class DfshaClient:
         query = {"path": self.path(remote_path)}
         if handle:
             query["handle"] = handle
-        return self._control("GET", "/files/download/plan", query=query)
+        return self._request_controlnode("GET", "/files/download/plan", query=query)
 
     @staticmethod
     def _validate_plan(plan):
@@ -515,7 +515,7 @@ class DfshaClient:
         if mode not in ("r", "w"):
             raise ValueError("modo debe ser r o w")
         absolute = self.path(path)
-        result = self._control("POST", "/files/open", json_body={"path": absolute, "mode": mode})
+        result = self._request_controlnode("POST", "/files/open", json_body={"path": absolute, "mode": mode})
         self.handles[result["handle"]] = dict(path=absolute, mode=mode, expires_at=result.get("expires_at"))
         self._save_session()
         self._print(result)
@@ -523,14 +523,14 @@ class DfshaClient:
 
     def lock(self, path):
         absolute = self.path(path)
-        result = self._control("POST", "/files/lock", json_body={"path": absolute})
+        result = self._request_controlnode("POST", "/files/lock", json_body={"path": absolute})
         self.handles[result["handle"]] = dict(path=absolute, mode="w", expires_at=result.get("expires_at"))
         self._save_session()
         self._print(result)
         return result
 
     def close(self, handle):
-        result = self._control("POST", "/files/close", json_body={"handle": handle})
+        result = self._request_controlnode("POST", "/files/close", json_body={"handle": handle})
         self.handles.pop(handle, None)
         self._save_session()
         self._print(result)

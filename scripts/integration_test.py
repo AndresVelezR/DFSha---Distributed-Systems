@@ -263,12 +263,12 @@ def run_suite(cluster, result, extended=False):
         return value
 
     def topology():
-        status = client._control("GET", "/cluster/status")
+        status = client._request_controlnode("GET", "/cluster/status")
         return status if all(node in json.dumps(status) for node in list(cluster.datas)[:3]) else None
     eventually(topology, description="three registered DataNodes")
 
     def auth_and_filesystem():
-        expect_http(401, lambda: client._control("POST", "/auth/login", json_body={"username": "demo", "password": "deliberately-invalid"}))
+        expect_http(401, lambda: client._request_controlnode("POST", "/auth/login", json_body={"username": "demo", "password": "deliberately-invalid"}))
         client.mkdir("/course")
         client.cd("/course")
         assert client.cwd == "/course"
@@ -307,9 +307,9 @@ def run_suite(cluster, result, extended=False):
     def orphan_upload():
         local = cluster.workdir / "orphan.bin"
         digest = payload(local, MIB, 269999)
-        plan = client._control("POST", "/files/upload/plan", json_body={"path": "/course/aborted.bin", "size": MIB, "sha256": digest})
+        plan = client._request_controlnode("POST", "/files/upload/plan", json_body={"path": "/course/aborted.bin", "size": MIB, "sha256": digest})
         stored = client._upload_block(local, plan["block_size"], plan["blocks"][0])
-        client._control("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
+        client._request_controlnode("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
         expect_http(404, lambda: client.stat("/course/aborted.bin"))
         orphan.update(block_id=stored["block_id"], nodes=stored["stored_on"])
         assert len(cluster.replica_counts([orphan["block_id"]])[orphan["block_id"]]) >= 2
@@ -348,11 +348,11 @@ def run_suite(cluster, result, extended=False):
             if node != source:
                 cluster.http("POST", cluster.datas[source] + "/blocks/" + block["block_id"] + "/replicate",
                              data=json.dumps({"target": {"node": node, "url": cluster.datas[node]}}).encode(), internal=True)
-        plan = other._control("POST", "/files/upload/plan", json_body={"path": "/forged.bin", "size": block["size"], "sha256": block["block_id"]})
+        plan = other._request_controlnode("POST", "/files/upload/plan", json_body={"path": "/forged.bin", "size": block["size"], "sha256": block["block_id"]})
         forged = {"index": 0, "block_id": block["block_id"], "size": block["size"], "stored_on": [t["node"] for t in plan["blocks"][0]["targets"]]}
-        expect_http(409, lambda: other._control("POST", "/files/upload/commit", json_body={"upload_id": plan["upload_id"], "sha256": block["block_id"], "blocks": [forged]}))
+        expect_http(409, lambda: other._request_controlnode("POST", "/files/upload/commit", json_body={"upload_id": plan["upload_id"], "sha256": block["block_id"], "blocks": [forged]}))
         expect_http(404, lambda: other.stat("/forged.bin"))
-        other._control("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
+        other._request_controlnode("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
         return {"existing_hash_commit_status": 409, "other_account_file_visible": False}
     check("conocer el hash de un bloque ajeno no da acceso a él", known_hash_attack)
 
@@ -386,12 +386,12 @@ def run_suite(cluster, result, extended=False):
     expected_hash = file_sha256(expected)
 
     def incomplete_upload():
-        plan = client._control("POST", "/files/upload/plan", json_body={"path": "/course/incomplete.bin", "size": source.stat().st_size, "sha256": source_hash})
+        plan = client._request_controlnode("POST", "/files/upload/plan", json_body={"path": "/course/incomplete.bin", "size": source.stat().st_size, "sha256": source_hash})
         partial = client._upload_block(source, plan["block_size"], plan["blocks"][0])
         assert plan["n_blocks"] > 1
-        expect_http(409, lambda: client._control("POST", "/files/upload/commit", json_body={"upload_id": plan["upload_id"], "blocks": [partial], "sha256": source_hash}))
+        expect_http(409, lambda: client._request_controlnode("POST", "/files/upload/commit", json_body={"upload_id": plan["upload_id"], "blocks": [partial], "sha256": source_hash}))
         expect_http(404, lambda: client.stat("/course/incomplete.bin"))
-        client._control("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
+        client._request_controlnode("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
         expect_http(404, lambda: client.stat("/course/incomplete.bin"))
         block = client._download_plan(remote)["blocks"][0]
         target = block["targets"][0]
@@ -490,7 +490,7 @@ def run_suite(cluster, result, extended=False):
     def scale_out():
         cluster.start("dn-04")
         eventually(lambda: cluster.health("dn-04"), description="fourth DataNode")
-        eventually(lambda: "dn-04" in json.dumps(client._control("GET", "/cluster/status")), description="fourth node registration")
+        eventually(lambda: "dn-04" in json.dumps(client._request_controlnode("GET", "/cluster/status")), description="fourth node registration")
         inventory = eventually(lambda: (value if value["blocks"] else None) if (value := cluster.inventory("dn-04")) else None,
                                timeout=180, description="automatic rebalancing to new DataNode")
         return {"node": "dn-04", "blocks_received": len(inventory["blocks"]), "used_bytes": inventory["used"], "capacity_bytes": inventory["capacity"]}
@@ -554,7 +554,7 @@ def run_suite(cluster, result, extended=False):
         def renewal_and_expiry():
             local = cluster.workdir / "renewal.bin"
             digest = payload(local, MIB, 266060)
-            original_upload, original_control = client._upload_block, client._control
+            original_upload, original_control = client._upload_block, client._request_controlnode
             renewals = []
             def slow_upload(*args, **kwargs):
                 # El cliente real renueva la reserva cada 20 s.
@@ -565,20 +565,20 @@ def run_suite(cluster, result, extended=False):
                 if endpoint == "/files/upload/renew":
                     renewals.append(value["expires_at"])
                 return value
-            client._upload_block, client._control = slow_upload, tracked_control
+            client._upload_block, client._request_controlnode = slow_upload, tracked_control
             try:
                 client.put(local, "/course/renewed.bin", workers=1)
             finally:
-                client._upload_block, client._control = original_upload, original_control
+                client._upload_block, client._request_controlnode = original_upload, original_control
             assert renewals, "client failed to renew an upload lasting over 20s"
             assert client.stat("/course/renewed.bin")["sha256"] == digest
-            plan = client._control("POST", "/files/upload/plan", json_body={"path": "/course/expired.bin", "size": MIB, "sha256": digest})
+            plan = client._request_controlnode("POST", "/files/upload/plan", json_body={"path": "/course/expired.bin", "size": MIB, "sha256": digest})
             deadline = datetime.fromisoformat(plan["expires_at"].replace("Z", "+00:00")).timestamp() + 1
             while time.time() < deadline:
                 remaining = deadline - time.time()
                 print(f"[WAIT] real upload reservation expiry: {remaining:.0f}s", flush=True)
                 time.sleep(min(15, max(0, remaining)))
-            expect_http(410, lambda: client._control("POST", "/files/upload/commit", json_body={"upload_id": plan["upload_id"], "blocks": [], "sha256": digest}))
+            expect_http(410, lambda: client._request_controlnode("POST", "/files/upload/commit", json_body={"upload_id": plan["upload_id"], "blocks": [], "sha256": digest}))
             expect_http(404, lambda: client.stat("/course/expired.bin"))
             target = plan["blocks"][0]["targets"][0]
             # Una petición vacía basta para ver el código de autorización.

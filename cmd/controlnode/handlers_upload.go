@@ -14,7 +14,8 @@ import (
 	"dfsha/internal/common"
 )
 
-func newUploadID() string {
+// newRandomID sirve tanto para reservas de subida como para archivos abiertos.
+func newRandomID() string {
 	b := make([]byte, 16)
 	if _, e := rand.Read(b); e != nil {
 		panic(e)
@@ -22,15 +23,15 @@ func newUploadID() string {
 	return hex.EncodeToString(b)
 }
 
-// decorate agrega a cada destino del plan un permiso de escritura firmado,
+// attachUploadWriteTokens agrega a cada destino del plan un permiso de escritura firmado,
 // válido solo en ese DataNode, hasta que venza la reserva y para bloques de
 // hasta block_size. Con él el cliente escribe en el DataNode sin que este
 // tenga que consultar al ControlNode.
-func (s *Server) decorate(up *UploadSession) {
-	for i := range up.Blocks {
-		for j := range up.Blocks[i].Targets {
-			t := &up.Blocks[i].Targets[j]
-			t.Token = common.Sign(common.Claims{Kind: "block-write", User: up.Owner, Block: "*", Node: t.Node, Exp: up.ExpiresAt.Unix(), MaxSize: up.BlockSize}, s.cfg.Security.SigningKey)
+func (s *Server) attachUploadWriteTokens(upload *UploadSession) {
+	for i := range upload.Blocks {
+		for j := range upload.Blocks[i].Targets {
+			target := &upload.Blocks[i].Targets[j]
+			target.Token = common.Sign(common.Claims{Kind: "block-write", User: upload.Owner, Block: "*", Node: target.Node, Exp: upload.ExpiresAt.Unix(), MaxSize: upload.BlockSize}, s.cfg.Security.SigningKey)
 		}
 	}
 }
@@ -111,12 +112,12 @@ func (s *Server) uploadPlan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 507, "no hay espacio suficiente en los DataNodes")
 		return
 	}
-	up := &UploadSession{UploadID: newUploadID(), Owner: u, Path: p, Size: q.Size, SHA256: q.SHA256, BlockSize: bs, NBlocks: len(sizes), ExpiresAt: time.Now().Add(s.cfg.WriteLeaseTTL), Blocks: plans, Handle: q.Handle}
+	up := &UploadSession{UploadID: newRandomID(), Owner: u, Path: p, Size: q.Size, SHA256: q.SHA256, BlockSize: bs, NBlocks: len(sizes), ExpiresAt: time.Now().Add(s.cfg.WriteLeaseTTL), Blocks: plans, Handle: q.Handle}
 	v.Uploads[up.UploadID] = up
 	if !s.persist(w, v) {
 		return
 	}
-	s.decorate(up)
+	s.attachUploadWriteTokens(up)
 	writeJSON(w, 200, up)
 }
 
@@ -142,30 +143,31 @@ func (s *Server) uploadRenew(w http.ResponseWriter, r *http.Request) {
 	if !s.persist(w, v) {
 		return
 	}
-	s.decorate(up)
+	s.attachUploadWriteTokens(up)
 	writeJSON(w, 200, up)
 }
 
 // verifyBlock le pregunta al DataNode, con un HEAD, si tiene el bloque íntegro
-// y del tamaño esperado. Si se indica blockOwner, además exige que esa cuenta
+// y del tamaño esperado. Si se indica expectedUploader, además exige que esa cuenta
 // haya subido el bloque a ese nodo.
-func (s *Server) verifyBlock(n *NodeInfo, b StoredBlock, blockOwner ...string) bool {
+func (s *Server) verifyBlock(node *NodeInfo, block StoredBlock, expectedUploader ...string) bool {
 	headers := map[string]string{}
-	if len(blockOwner) > 0 {
-		headers["X-Block-Owner"] = blockOwner[0]
+	if len(expectedUploader) > 0 {
+		headers["X-Block-Owner"] = expectedUploader[0]
 	}
-	resp, e := s.internal(s.quickClient, "HEAD", n.URL+"/blocks/"+b.BlockID, nil, headers)
+	resp, e := s.sendClusterRequest(s.quickClient, "HEAD", node.URL+"/blocks/"+block.BlockID, nil, headers)
 	if e != nil {
 		return false
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == 200 && resp.Header.Get("X-Block-SHA256") == b.BlockID && resp.Header.Get("Content-Length") == strconv.FormatInt(b.Size, 10)
+	return resp.StatusCode == 200 && resp.Header.Get("X-Block-SHA256") == block.BlockID && resp.Header.Get("Content-Length") == strconv.FormatInt(block.Size, 10)
 }
 
 // uploadCommit publica el archivo. Antes de confiar en lo que dice el
 // cliente, pregunta a cada DataNode del plan si tiene la copia íntegra y si
-// fue esta cuenta quien la subió. Solo si todas están, publica el manifiesto
-// por Raft. Repetir el commit con el mismo upload_id es seguro.
+// fue esta cuenta quien la subió. Publica el manifiesto por Raft si cada
+// bloque tiene al menos una copia verificada. Repetir el commit con el mismo
+// upload_id es seguro.
 func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		UploadID string        `json:"upload_id"`

@@ -104,7 +104,7 @@ def main():
         client.cd("/")
         client.rmdir(remote)
         check("mv/rm/rmdir")
-        status = client._control("GET", "/cluster/status")
+        status = client._request_controlnode("GET", "/cluster/status")
         report["topology"] = {"nodes": [{"node_id": node.get("node_id"), "used": node.get("used")} for node in status.get("nodes", [])]}
         report["status"] = "passed"
         print("Métricas reales: " + json.dumps(report["metrics"], ensure_ascii=False), flush=True)

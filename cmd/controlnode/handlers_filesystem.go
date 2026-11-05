@@ -322,7 +322,7 @@ func (s *Server) doOpen(w http.ResponseWriter, r *http.Request, lock bool) {
 		fail(w, 409, "reserva activa")
 		return
 	}
-	h := &Handle{ID: newUploadID(), Owner: u, Path: p, Mode: q.Mode, ExpiresAt: time.Now().Add(s.cfg.WriteLeaseTTL), File: f}
+	h := &Handle{ID: newRandomID(), Owner: u, Path: p, Mode: q.Mode, ExpiresAt: time.Now().Add(s.cfg.WriteLeaseTTL), File: f}
 	v.Handles[h.ID] = h
 	if s.persist(w, v) {
 		writeJSON(w, 200, h)

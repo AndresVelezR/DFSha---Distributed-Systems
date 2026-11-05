@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-var blockMagic = []byte("DFSHA1\x00")
+// blockFormatPrefix identifica la versión del formato cifrado en disco.
+var blockFormatPrefix = []byte("DFSHA1\x00")
 var errCapacity = errors.New("capacidad insuficiente")
 
 func validID(id string) bool {
@@ -55,16 +56,16 @@ func (n *Node) store(id string, plain []byte) (bool, error) {
 	} else if !os.IsNotExist(err) {
 		log.Printf("reparando copia corrupta %s: %v", id, err)
 	}
-	_, used := n.inventoryLocked()
-	if size > n.Capacity-used-n.pending {
+	_, used := n.scanBlockInventory()
+	if size > n.Capacity-used-n.reservedWriteBytes {
 		n.storageMu.Unlock()
 		return false, errCapacity
 	}
-	n.pending += size
+	n.reservedWriteBytes += size
 	n.storageMu.Unlock()
 	defer func() {
 		n.storageMu.Lock()
-		n.pending -= size
+		n.reservedWriteBytes -= size
 		n.storageMu.Unlock()
 	}()
 
@@ -143,7 +144,7 @@ func (n *Node) encrypt(id string, plain []byte) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	sealed := append(append([]byte{}, blockMagic...), nonce...)
+	sealed := append(append([]byte{}, blockFormatPrefix...), nonce...)
 	return gcm.Seal(sealed, nonce, plain, []byte(id)), nil
 }
 
@@ -159,13 +160,13 @@ func (n *Node) readBlock(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	maxSealed := maxBlockSize + int64(len(blockMagic)+gcm.NonceSize()+gcm.Overhead())
+	maxSealed := maxBlockSize + int64(len(blockFormatPrefix)+gcm.NonceSize()+gcm.Overhead())
 	sealed, err := io.ReadAll(io.LimitReader(f, maxSealed+1))
 	if err != nil {
 		return nil, err
 	}
-	start := len(blockMagic)
-	if int64(len(sealed)) > maxSealed || len(sealed) < start+gcm.NonceSize()+gcm.Overhead() || !bytes.Equal(sealed[:start], blockMagic) {
+	start := len(blockFormatPrefix)
+	if int64(len(sealed)) > maxSealed || len(sealed) < start+gcm.NonceSize()+gcm.Overhead() || !bytes.Equal(sealed[:start], blockFormatPrefix) {
 		return nil, errors.New("formato de bloque cifrado no válido")
 	}
 	nonce := sealed[start : start+gcm.NonceSize()]
@@ -183,7 +184,7 @@ func (n *Node) readBlock(id string) ([]byte, error) {
 // que no debe atrasarse mientras se guardan bloques. Leer el directorio es
 // seguro porque los bloques se publican con un rename atómico.
 func (n *Node) localInventory() ([]blockInfo, int64) {
-	return n.inventoryLocked()
+	return n.scanBlockInventory()
 }
 
 // verifiedFile recuerda que un archivo de bloque ya se descifró y verificó,
@@ -194,12 +195,12 @@ type verifiedFile struct {
 	size     int64 // bytes del bloque sin cifrar
 }
 
-// inventoryLocked lista los bloques válidos y los bytes que ocupan. Cada
+// scanBlockInventory lista los bloques válidos y los bytes que ocupan. Cada
 // bloque se verifica completo una sola vez; mientras su archivo no cambie de
 // tamaño ni de fecha se reutiliza ese resultado. Así el heartbeat, que pide el
 // inventario cada pocos segundos, no vuelve a descifrar todo el disco, y una
 // copia alterada en disco se vuelve a verificar y se excluye.
-func (n *Node) inventoryLocked() ([]blockInfo, int64) {
+func (n *Node) scanBlockInventory() ([]blockInfo, int64) {
 	blocks := []blockInfo{}
 	var used int64
 	entries, err := os.ReadDir(n.StorageDir)

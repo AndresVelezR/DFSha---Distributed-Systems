@@ -10,21 +10,21 @@ import (
 // pueden probar de forma aislada.
 
 // chooseBlockSize aplica la fórmula del Hito 1 [N3]:
-// B = clamp(Min, size / (BlocksPerNode · nodes), Max),
+// B = clamp(Min, fileSize / (BlocksPerNode · nodeCount), Max),
 // redondeado a la potencia de dos inferior.
-func chooseBlockSize(size int64, nodes int, p BlockSizing) int64 {
-	if size <= 0 || nodes <= 0 {
-		return p.Min
+func chooseBlockSize(fileSize int64, nodeCount int, sizing BlockSizing) int64 {
+	if fileSize <= 0 || nodeCount <= 0 {
+		return sizing.Min
 	}
-	proposed := size / (p.BlocksPerNode * int64(nodes))
-	if proposed < p.Min {
-		return p.Min
+	proposed := fileSize / (sizing.BlocksPerNode * int64(nodeCount))
+	if proposed < sizing.Min {
+		return sizing.Min
 	}
-	if proposed > p.Max {
-		return p.Max
+	if proposed > sizing.Max {
+		return sizing.Max
 	}
 	powerOfTwo := int64(1) << (63 - bits.LeadingZeros64(uint64(proposed)))
-	return max(powerOfTwo, p.Min)
+	return max(powerOfTwo, sizing.Min)
 }
 
 // numberOfBlocks es cuántos bloques de blockSize hacen falta para size bytes.

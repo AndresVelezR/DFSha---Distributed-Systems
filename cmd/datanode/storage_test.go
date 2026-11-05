@@ -82,7 +82,7 @@ func TestEncryptedStoreAndAtomicConcurrentRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(sealed, content) || !bytes.HasPrefix(sealed, blockMagic) {
+	if bytes.Contains(sealed, content) || !bytes.HasPrefix(sealed, blockFormatPrefix) {
 		t.Fatal("block not encrypted in expected format")
 	}
 	another, err := n.encrypt(id, content)
