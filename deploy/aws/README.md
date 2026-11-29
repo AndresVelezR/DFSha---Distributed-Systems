@@ -1,77 +1,76 @@
-# Despliegue en AWS Academy
+# Deploying on AWS Academy
 
-Tres máquinas virtuales, cada una con un ControlNode y un DataNode. Una cuarta
-máquina opcional agrega solo un DataNode para mostrar el escalado. Los nodos se
-hablan por las IP privadas de la VPC y el cliente corre dentro de la VM1.
+Three virtual machines, each running one ControlNode and one DataNode. An optional
+fourth machine adds only a DataNode to demonstrate scaling. Nodes talk over the
+VPC private IPs and the client runs on VM1.
 
-| VM | Corre | Ejemplo de IP privada |
+| VM | Runs | Example private IP |
 |---|---|---|
-| vm1 | cn-01 y dn-01, y el cliente | 172.31.0.11 |
-| vm2 | cn-02 y dn-02 | 172.31.0.12 |
-| vm3 | cn-03 y dn-03 | 172.31.0.13 |
-| vm4 (opcional) | dn-04 | 172.31.0.14 |
+| vm1 | cn-01, dn-01 and the client | 172.31.0.11 |
+| vm2 | cn-02 and dn-02 | 172.31.0.12 |
+| vm3 | cn-03 and dn-03 | 172.31.0.13 |
+| vm4 (optional) | dn-04 | 172.31.0.14 |
 
-Las IP de la tabla son de ejemplo: en todos los pasos hay que usar las IP
-privadas reales que asigne AWS.
+The IPs in the table are examples: use the real private IPs assigned by AWS in
+every step.
 
-## 1. Crear las máquinas
+## 1. Create the machines
 
-En la consola de EC2 del Learner Lab, lanzar tres instancias (cuatro si se va a
-mostrar el escalado) con:
+In the Learner Lab EC2 console, launch three instances (four to demonstrate
+scaling) with:
 
-- Imagen: Ubuntu Server 24.04 LTS.
-- Tipo: `t3.small` (2 GiB de memoria) o mayor.
-- Par de claves: `vockey`. La clave privada (`labsuser.pem`) se descarga desde
-  *AWS Details* en la página del laboratorio.
-- Disco: 20 GiB.
-- Todas en la misma VPC y subred (las que vienen por defecto sirven).
+- Image: Ubuntu Server 24.04 LTS.
+- Type: `t3.small` (2 GiB of memory) or larger.
+- Key pair: `vockey`. The private key (`labsuser.pem`) is downloaded from
+  *AWS Details* on the lab page.
+- Disk: 20 GiB.
+- All in the same VPC and subnet (the defaults work).
 
-Crear un grupo de seguridad `dfsha` y asignarlo a todas las instancias. Reglas de
-entrada:
+Create a security group named `dfsha` and attach it to every instance. Inbound
+rules:
 
-| Puerto | Origen | Para qué |
+| Port | Source | Purpose |
 |---|---|---|
-| 22 | Mi IP | SSH desde el computador |
-| 8000 | el grupo `dfsha` | API de los ControlNodes |
-| 8001 | el grupo `dfsha` | Bloques de los DataNodes |
-| 9000 | el grupo `dfsha` | Raft entre ControlNodes |
+| 22 | My IP | SSH from your computer |
+| 8000 | the `dfsha` group | ControlNode API |
+| 8001 | the `dfsha` group | DataNode blocks |
+| 9000 | the `dfsha` group | Raft between ControlNodes |
 
-Poner el propio grupo como origen deja pasar el tráfico entre las VMs y nada más.
-Ningún puerto del clúster queda abierto a Internet.
+Using the group itself as the source allows traffic between the VMs and nothing
+else. No cluster port is exposed to the Internet.
 
-Anotar la IP privada de cada instancia. Las IP privadas no cambian al detener e
-iniciar el laboratorio; las públicas sí, así que para SSH hay que mirar la IP
-pública cada vez.
+Write down each instance's private IP. Private IPs do not change when the lab is
+stopped and started; public IPs do, so check the public IP before each SSH session.
 
-## 2. Generar los secretos (una sola vez, en el computador)
+## 2. Generate the secrets (once, on your computer)
 
-Desde la raíz del repositorio, con las IP privadas reales:
+From the repository root, with the real private IPs:
 
 ```bash
 python3 scripts/setup.py --out .secrets-aws --hosts 172.31.0.11,172.31.0.12,172.31.0.13,172.31.0.14
 ```
 
-Esto crea la CA, el certificado del clúster con esas IP, las claves y el usuario
-`demo`. La contraseña queda en `.secrets-aws/credentials.txt`. Empaquetar lo que
-necesitan las VMs, sin la clave de la CA ni las contraseñas:
+This creates the CA, the cluster certificate with those IPs, the keys and the
+`demo` user. The password is stored in `.secrets-aws/credentials.txt`. Package what
+the VMs need, without the CA key or the passwords:
 
 ```bash
 tar --exclude=ca.key --exclude=credentials.txt -czf dfsha-secrets.tgz -C .secrets-aws .
 ```
 
-Copiarlo a cada VM:
+Copy it to each VM:
 
 ```bash
-scp -i labsuser.pem dfsha-secrets.tgz ubuntu@IP_PUBLICA_VM1:~
+scp -i labsuser.pem dfsha-secrets.tgz ubuntu@VM1_PUBLIC_IP:~
 ```
 
-Si después se quiere agregar una VM con otra IP, hay que volver a generar el
-certificado con esa IP incluida; por eso conviene crear la vm4 desde el principio
-aunque se encienda solo para la demostración.
+Adding a VM with a different IP later requires regenerating the certificate with
+that IP included, so it is easier to create vm4 from the start even if it is only
+turned on for the demo.
 
-## 3. Preparar cada VM
+## 3. Prepare each VM
 
-Entrar por SSH (`ssh -i labsuser.pem ubuntu@IP_PUBLICA`) y en cada una:
+SSH in (`ssh -i labsuser.pem ubuntu@PUBLIC_IP`) and on each one run:
 
 ```bash
 sudo apt-get update
@@ -80,7 +79,7 @@ sudo usermod -aG docker ubuntu
 exit
 ```
 
-Volver a entrar para que el grupo `docker` tome efecto, y luego:
+Log in again so the `docker` group takes effect, then:
 
 ```bash
 git clone https://github.com/AndresVelezR/DFSha---Distributed-Systems.git dfsha
@@ -92,71 +91,72 @@ cp deploy/aws/vm.env.example deploy/aws/vm1.env
 nano deploy/aws/vm1.env
 ```
 
-En `vm1.env` poner las IP reales. En la vm2 el archivo se llama `vm2.env` y
-cambian solo las tres primeras líneas (`cn-02`, `dn-02` y su IP), y así con las
-demás. `CN_PEERS` y `CONTROL_URLS` son iguales en todas.
+Put the real IPs in `vm1.env`. On vm2 the file is called `vm2.env` and only the
+first three lines change (`cn-02`, `dn-02` and its IP), and so on for the rest.
+`CN_PEERS` and `CONTROL_URLS` are identical on every VM.
 
-## 4. Levantar el clúster
+## 4. Start the cluster
 
-En cada VM, con su archivo:
+On each VM, with its own file:
 
 ```bash
 docker compose --env-file deploy/aws/vm1.env -f deploy/aws/compose.yml up -d --build
 docker compose --env-file deploy/aws/vm1.env -f deploy/aws/compose.yml ps
 ```
 
-La primera vez tarda unos minutos porque compila las imágenes. Un ControlNode
-solo empieza a responder cuando hay dos de tres encendidos, porque Raft necesita
-mayoría. Cuando las tres VMs están arriba, desde cualquiera:
+The first run takes a few minutes because it builds the images. A ControlNode
+only starts answering once two of the three are up, because Raft needs a
+majority. When all three VMs are up, from any of them:
 
 ```bash
 curl --cacert .secrets/ca.crt https://172.31.0.11:8000/health
 ```
 
-La respuesta dice el rol de ese nodo (`leader` o `follower`), quién es el líder y
-cuántos DataNodes están vivos.
+The response shows that node's role (`leader` or `follower`), who the leader is
+and how many DataNodes are alive.
 
-## 5. Usar el cliente desde la VM1
+## 5. Use the client from VM1
 
 ```bash
 export DFSHA_CONTROLS=https://172.31.0.11:8000,https://172.31.0.12:8000,https://172.31.0.13:8000
 export DFSHA_CA=$HOME/dfsha/.secrets/ca.crt
 python3 client/dfsha.py login demo
-python3 client/dfsha.py mkdir /prueba
+python3 client/dfsha.py mkdir /test
 head -c 100M /dev/urandom > original.bin
-python3 client/dfsha.py put original.bin /prueba/original.bin
-python3 client/dfsha.py stat /prueba/original.bin
-python3 client/dfsha.py get /prueba/original.bin copia.bin
-sha256sum original.bin copia.bin
+python3 client/dfsha.py put original.bin /test/original.bin
+python3 client/dfsha.py stat /test/original.bin
+python3 client/dfsha.py get /test/original.bin copy.bin
+sha256sum original.bin copy.bin
 ```
 
-La contraseña de `demo` está en `.secrets-aws/credentials.txt` en el computador.
-`stat` muestra en qué DataNodes quedó cada bloque.
+The `demo` password is in `.secrets-aws/credentials.txt` on your computer. `stat`
+shows which DataNodes hold each block.
 
-## 6. Pruebas de fallos y escalado
+## 6. Failure and scaling tests
 
-Las órdenes de esta sección se ejecutan en la VM indicada, desde `~/dfsha`.
-Para abreviar:
+Run the commands in this section on the indicated VM, from `~/dfsha`. As a
+shortcut:
 
 ```bash
 dfsha-vm() { docker compose --env-file deploy/aws/vm$1.env -f deploy/aws/compose.yml "${@:2}"; }
 ```
 
-- **Cae un DataNode.** En la vm2: `dfsha-vm 2 stop data`. Desde la VM1, `get`
-  sigue funcionando con las otras copias. A los 9 s el líder lo da por caído y
-  empieza a reponer copias; `stat` muestra cómo `replicas_ok` vuelve a 2.
-  Para traerlo de vuelta: `dfsha-vm 2 start data`.
-- **Cae el líder.** Ver quién es con `/health`, y en esa VM `dfsha-vm N stop control`.
-  En unos segundos los otros dos eligen un líder nuevo y el cliente lo encuentra
-  solo. También se puede detener la instancia completa desde la consola de EC2.
-- **Sin mayoría.** Con dos ControlNodes detenidos, el que queda rechaza las
-  operaciones con `503` en vez de arriesgar datos.
-- **Escalado.** En la vm4, preparada igual que las demás con `vm4.env`, levantar
-  solo el DataNode: `dfsha-vm 4 up -d --build data`. Aparece en
-  `python3 client/dfsha.py status` y recibe las siguientes escrituras. Los bloques
-  ya guardados se mueven hacia él si la diferencia de ocupación pasa del 10 %;
-  para verlo con pocos datos se puede poner `REBALANCE_THRESHOLD_PERCENT=2` en los
-  archivos `.env` y recrear los ControlNodes con `up -d control`.
+- **A DataNode fails.** On vm2: `dfsha-vm 2 stop data`. From VM1, `get` keeps
+  working with the other copies. After 9 s the leader marks it as down and starts
+  restoring copies; `stat` shows `replicas_ok` going back to 2.
+  To bring it back: `dfsha-vm 2 start data`.
+- **The leader fails.** Find it with `/health`, then on that VM run
+  `dfsha-vm N stop control`. Within seconds the other two elect a new leader and
+  the client finds it on its own. You can also stop the whole instance from the
+  EC2 console.
+- **No majority.** With two ControlNodes stopped, the remaining one rejects
+  operations with `503` instead of risking data.
+- **Scaling.** On vm4, prepared like the others with `vm4.env`, start only the
+  DataNode: `dfsha-vm 4 up -d --build data`. It shows up in
+  `python3 client/dfsha.py status` and receives the next writes. Existing blocks
+  move to it when the usage difference exceeds 10 %; to see it with little data,
+  set `REBALANCE_THRESHOLD_PERCENT=2` in the `.env` files and recreate the
+  ControlNodes with `up -d control`.
 
-`stop` y `start` conservan los datos. Metadatos y bloques quedan en
-`/var/lib/dfsha` de cada VM y sobreviven al apagado del laboratorio.
+`stop` and `start` keep the data. Metadata and blocks live in `/var/lib/dfsha` on
+each VM and survive lab shutdowns.
