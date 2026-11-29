@@ -1,4 +1,4 @@
-"""Pruebas del cliente. Ejecutar desde la raíz: python3 -m unittest discover client"""
+"""Client tests. Run from the repository root: python3 -m unittest discover client"""
 import os
 import contextlib
 import hashlib
@@ -52,7 +52,7 @@ class ControlFailoverTest(ClientTestCase):
 
     def test_plain_http_requires_explicit_insecure_mode(self):
         with mock.patch.dict(os.environ, {"DFSHA_INSECURE": "false"}):
-            with self.assertRaisesRegex(ValueError, "HTTPS obligatorio"):
+            with self.assertRaisesRegex(ValueError, "HTTPS is required"):
                 self.client._request("POST", "http://localhost:8000/auth/login", json_body={"password": "secret"})
 
     def test_follows_leader_hint_and_remembers_success(self):
@@ -132,7 +132,7 @@ class DownloadSafetyTest(ClientTestCase):
         with mock.patch("dfsha.time.monotonic", side_effect=[0, 41]):
             resolver = self.client._read_block_resolver("/data", None, plan)
             with mock.patch.object(self.client, "_download_plan", return_value=fresh):
-                with self.assertRaisesRegex(RuntimeError, "cambió durante"):
+                with self.assertRaisesRegex(RuntimeError, "changed during"):
                     resolver(plan["blocks"][0])
 
     def test_corrupt_replica_falls_back_and_uses_only_capability(self):
@@ -151,7 +151,7 @@ class DownloadSafetyTest(ClientTestCase):
             return block["index"], b"abcdefghijkl"[block["index"] * 4:(block["index"] + 1) * 4], "dn1"
         with mock.patch.object(self.client, "_download_plan", return_value=plan):
             with mock.patch.object(self.client, "_download_block", side_effect=download):
-                with self.assertRaisesRegex(RuntimeError, "archivo completo"):
+                with self.assertRaisesRegex(RuntimeError, "full file"):
                     self.client.get("/data", destination)
         with open(destination, "rb") as source:
             self.assertEqual(source.read(), b"previous")
@@ -216,8 +216,8 @@ class WriteAndUploadTest(ClientTestCase):
         fresh_blocks = fresh["blocks"]
         def updated_blocks():
             yield from fresh_blocks
-            # Se activa después de que dict.update aplicó todos los destinos,
-            # aún dentro del lock de renovación: no depende de temporizadores.
+            # Fires after dict.update has applied every target, still inside the
+            # renewal lock: it does not depend on timers.
             renewed.set()
         fresh["blocks"] = updated_blocks()
         routes = []
@@ -286,13 +286,13 @@ class WriteAndUploadTest(ClientTestCase):
                 mock.patch("sys.stderr"):
             result = self.client._upload_block(source, 4, {"index": 0, "targets": targets})
         self.assertEqual(result["stored_on"], ["dn2"])
-        self.assertEqual(len(calls), 5)  # 4 intentos contra dn1 y 1 contra dn2
+        self.assertEqual(len(calls), 5)  # 4 attempts against dn1 and 1 against dn2
         self.assertIn("dn2", calls[-1])
 
     def test_upload_does_not_invent_replica_confirmation(self):
         source = self.local("upload.bin", b"abcd")
         with mock.patch.object(self.client, "_request", return_value={}):
-            with self.assertRaisesRegex(RuntimeError, "no confirmó"):
+            with self.assertRaisesRegex(RuntimeError, "did not confirm"):
                 self.client._upload_block(source, 4, {"index": 0, "targets": self.plan()["blocks"][0]["targets"]})
 
     def test_empty_file_download_is_verified_and_created(self):
@@ -313,22 +313,22 @@ class NetworkRetriesTest(unittest.TestCase):
         self.addCleanup(stderr.stop)
 
     def test_retries_network_failures_with_growing_waits(self):
-        action = mock.Mock(side_effect=[urllib.error.URLError("caído"), ConnectionResetError(), "ok"])
-        self.assertEqual(dfsha.with_network_retries(action, "bloque 0"), "ok")
+        action = mock.Mock(side_effect=[urllib.error.URLError("down"), ConnectionResetError(), "ok"])
+        self.assertEqual(dfsha.with_network_retries(action, "block 0"), "ok")
         self.assertEqual(action.call_count, 3)
         self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2])
 
     def test_gives_up_after_three_retries(self):
         action = mock.Mock(side_effect=TimeoutError())
         with self.assertRaises(TimeoutError):
-            dfsha.with_network_retries(action, "bloque 0")
-        self.assertEqual(action.call_count, 4)  # intento inicial + 3 reintentos
+            dfsha.with_network_retries(action, "block 0")
+        self.assertEqual(action.call_count, 4)  # initial attempt + 3 retries
         self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2, 4])
 
     def test_does_not_retry_server_errors(self):
-        action = mock.Mock(side_effect=dfsha.DfshaHttpError(400, "petición inválida"))
+        action = mock.Mock(side_effect=dfsha.DfshaHttpError(400, "invalid request"))
         with self.assertRaises(dfsha.DfshaHttpError):
-            dfsha.with_network_retries(action, "bloque 0")
+            dfsha.with_network_retries(action, "block 0")
         self.assertEqual(action.call_count, 1)
         self.sleep.assert_not_called()
 
@@ -341,12 +341,12 @@ class ExpiredReservationTest(unittest.TestCase):
         self.client = dfsha.DfshaClient("http://controlnode:8000")
 
     def test_requests_a_new_plan_once_when_commit_returns_410(self):
-        with mock.patch.object(self.client, "_upload_file_attempt", side_effect=[dfsha.DfshaHttpError(410, "reserva vencida"), None]) as put_once:
+        with mock.patch.object(self.client, "_upload_file_attempt", side_effect=[dfsha.DfshaHttpError(410, "reservation expired"), None]) as put_once:
             self.client.put("local.bin", "/remoto.bin")
         self.assertEqual(put_once.call_count, 2)
 
     def test_other_server_errors_are_not_retried(self):
-        with mock.patch.object(self.client, "_upload_file_attempt", side_effect=dfsha.DfshaHttpError(409, "reserva activa")) as put_once:
+        with mock.patch.object(self.client, "_upload_file_attempt", side_effect=dfsha.DfshaHttpError(409, "active reservation")) as put_once:
             with self.assertRaises(dfsha.DfshaHttpError):
                 self.client.put("local.bin", "/remoto.bin")
         self.assertEqual(put_once.call_count, 1)
@@ -364,7 +364,7 @@ class BlockFileIoTest(unittest.TestCase):
             with open(target, "wb") as f:
                 f.truncate(len(original))
 
-            for index in (2, 0, 1):  # llegan en desorden, como en la descarga paralela
+            for index in (2, 0, 1):  # arrive out of order, as in a parallel download
                 data = dfsha.read_block(source, index, block_size)
                 dfsha.write_block(target, index, block_size, data)
 

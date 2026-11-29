@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Cliente de DFSha: línea de comandos y API en Python, sin dependencias.
+"""DFSha client: command line and Python API, with no dependencies.
 
-El cliente le pide al ControlNode un plan (qué bloques y en qué DataNodes) y
-mueve los bloques directamente con los DataNodes, varios a la vez. Cada worker
-tiene en memoria como máximo un bloque (64 MiB). Una descarga solo reemplaza
-el archivo local después de verificar el SHA-256 del archivo completo.
+The client asks the ControlNode for a plan (which blocks go to which DataNodes)
+and moves the blocks directly to and from the DataNodes, several at a time. Each
+worker holds at most one block (64 MiB) in memory. A download only replaces the
+local file after verifying the SHA-256 of the full file.
 """
 import argparse
 import getpass
@@ -25,8 +25,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 DEFAULT_CONTROL_URL = "https://localhost:8000"
 DEFAULT_WORKERS = 4
-# Los tiempos límite de urllib aplican a cada operación de red, no al total:
-# una transferencia lenta pero que avanza no se corta.
+# urllib timeouts apply to each network operation, not to the total: a slow
+# transfer that keeps making progress is not cut off.
 BLOCK_TIMEOUT_SECONDS = 60
 CONTROL_TIMEOUT_SECONDS = 15
 MAX_BLOCK_SIZE = 64 * 1024 * 1024
@@ -37,7 +37,7 @@ NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, http.cli
 
 
 class DfshaHttpError(RuntimeError):
-    """Error HTTP; conserva el cuerpo para descubrir el nuevo líder."""
+    """HTTP error; keeps the body so the new leader can be discovered."""
     def __init__(self, status, body):
         self.status, self.body = status, body
         try:
@@ -50,14 +50,14 @@ class DfshaHttpError(RuntimeError):
 
 
 def with_network_retries(action, description):
-    """Reintenta una escritura idempotente de bloque, con esperas 1s, 2s y 4s."""
+    """Retries an idempotent block write, waiting 1 s, 2 s and 4 s."""
     for attempt, wait in enumerate(RETRY_WAITS_SECONDS, start=1):
         try:
             return action()
         except DfshaHttpError:
             raise
         except NETWORK_ERRORS as error:
-            print(f"  fallo de red en {description} ({error}); reintento {attempt}/3 en {wait}s", file=sys.stderr)
+            print(f"  network error on {description} ({error}); retry {attempt}/3 in {wait}s", file=sys.stderr)
             time.sleep(wait)
     return action()
 
@@ -77,7 +77,7 @@ def read_block(path, index, block_size):
 
 
 def write_block(path, index, block_size, data):
-    # Cada worker usa un descriptor independiente y no comparte offset.
+    # Each worker uses its own file descriptor and does not share an offset.
     with open(path, "r+b") as target:
         target.seek(index * block_size)
         target.write(data)
@@ -90,7 +90,7 @@ def print_json(value):
 def positive_workers(value):
     value = int(value)
     if not 1 <= value <= 64:
-        raise argparse.ArgumentTypeError("workers debe estar entre 1 y 64")
+        raise argparse.ArgumentTypeError("workers must be between 1 and 64")
     return value
 
 
@@ -105,7 +105,7 @@ class DfshaClient:
             configured = configured.split(",")
         self.controls = list(dict.fromkeys(url.strip().rstrip("/") for url in configured if url.strip()))
         if not self.controls:
-            raise ValueError("se requiere al menos un ControlNode")
+            raise ValueError("at least one ControlNode is required")
         for url in self.controls:
             self._validate_url(url)
         self.control_url = self.controls[0]
@@ -122,7 +122,7 @@ class DfshaClient:
     def _validate_url(url):
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
-            raise ValueError("URL de nodo inválida; usa http(s)://host:puerto sin credenciales")
+            raise ValueError("invalid node URL; use http(s)://host:port without credentials")
 
     def _read_session(self):
         try:
@@ -160,14 +160,14 @@ class DfshaClient:
 
     def path(self, path):
         if not isinstance(path, str) or "\x00" in path or "\\" in path:
-            raise ValueError("ruta DFS inválida: usa separadores / y evita bytes nulos")
+            raise ValueError("invalid DFS path: use / separators and no null bytes")
         return posixpath.normpath("/" + posixpath.join(self.cwd, path).lstrip("/"))
 
-    # Transporte: TLS verificado y capacidades temporales para los DataNodes.
+    # Transport: verified TLS and short-lived capabilities for the DataNodes.
     def _request(self, method, url, data=None, json_body=None, headers=None, timeout=120):
         self._validate_url(url)
         if url.startswith("http://") and os.environ.get("DFSHA_INSECURE", "").lower() != "true":
-            raise ValueError("HTTPS obligatorio; HTTP solo para pruebas con DFSHA_INSECURE=true")
+            raise ValueError("HTTPS is required; HTTP only for testing with DFSHA_INSECURE=true")
         headers = dict(headers or {})
         if self.token:
             headers.setdefault("Authorization", "Bearer " + self.token)
@@ -189,8 +189,8 @@ class DfshaClient:
     def _request_controlnode(self, method, endpoint, query=None, json_body=None, timeout=CONTROL_TIMEOUT_SECONDS):
         suffix = endpoint + ("?" + urllib.parse.urlencode(query) if query else "")
         last_error = None
-        # Durante una elección no hay líder por unos segundos: se espera
-        # 1, 2 y 4 s entre rondas antes de rendirse.
+        # During an election there is no leader for a few seconds: wait
+        # 1, 2 and 4 s between rounds before giving up.
         for wait in (0,) + RETRY_WAITS_SECONDS:
             if wait:
                 time.sleep(wait)
@@ -220,7 +220,7 @@ class DfshaClient:
                         candidates.insert(0, leader.rstrip("/"))
                 except NETWORK_ERRORS as error:
                     last_error = error
-        raise last_error or RuntimeError("ningún ControlNode disponible")
+        raise last_error or RuntimeError("no ControlNode available")
 
     @staticmethod
     def _block_url(node, block_id):
@@ -229,20 +229,20 @@ class DfshaClient:
 
     @staticmethod
     def _node_headers(node):
-        # Nunca enviar el token de sesión del usuario a un DataNode.
+        # Never send the user's session token to a DataNode.
         return {"Authorization": "Bearer " + node["token"]}
 
-    # RF1: espacio de nombres y sesión persistente.
+    # FR1: namespace and persistent session.
     def login(self, username, password=None):
         if password is None:
-            password = getpass.getpass("Contraseña DFSha: ")
+            password = getpass.getpass("DFSha password: ")
         response = self._request_controlnode("POST", "/auth/login", json_body={"username": username, "password": password})
         self.token = response["token"]
         if self.session.get("username") != username:
             self.cwd, self.handles = "/", {}
         self.session["username"] = username
         self._save_session()
-        self._progress("Autenticación correcta; sesión guardada en " + self.session_file)
+        self._progress("Login successful; session saved to " + self.session_file)
         return {"username": username, "session": self.session_file}
 
     def ls(self, path="."):
@@ -279,7 +279,7 @@ class DfshaClient:
         absolute = self.path(path)
         result = self._request_controlnode("GET", "/fs/stat", query={"path": absolute})
         if result.get("type") not in ("dir", "directory") and not result.get("is_dir"):
-            raise ValueError("cd requiere un directorio")
+            raise ValueError("cd requires a directory")
         self.cwd = absolute
         self._save_session()
         self._print({"cwd": self.cwd})
@@ -290,7 +290,7 @@ class DfshaClient:
         self._print(result)
         return result
 
-    # RF2: transferencias concurrentes acotadas a workers * block_size.
+    # FR2: concurrent transfers bounded by workers * block_size.
     def put(self, local_path, remote_path, workers=DEFAULT_WORKERS, handle=None):
         positive_workers(workers)
         try:
@@ -300,7 +300,7 @@ class DfshaClient:
         except DfshaHttpError as error:
             if error.status != 410 or handle:
                 raise
-            self._progress("La reserva venció; se pide un plan nuevo una vez")
+            self._progress("Reservation expired; requesting a new plan once")
             return self._upload_file_attempt(local_path, remote_path, workers)
 
     def _upload_file_attempt(self, local_path, remote_path, workers, handle=None):
@@ -312,8 +312,8 @@ class DfshaClient:
         plan = self._request_controlnode("POST", "/files/upload/plan", json_body=body)
         block_size = plan["block_size"]
         if not isinstance(block_size, int) or not 0 < block_size <= MAX_BLOCK_SIZE:
-            raise RuntimeError("tamaño de bloque inválido en el plan")
-        self._progress(f"Plan: {plan['n_blocks']} bloques de hasta {block_size} bytes")
+            raise RuntimeError("invalid block size in the plan")
+        self._progress(f"Plan: {plan['n_blocks']} blocks of up to {block_size} bytes")
         stored_blocks = []
         stop_renewal = threading.Event()
         reservation_lock = threading.Lock()
@@ -325,7 +325,7 @@ class DfshaClient:
                 try:
                     fresh = self._request_controlnode("POST", "/files/upload/renew", json_body={"upload_id": plan["upload_id"]}, timeout=10)
                     if fresh["upload_id"] != plan["upload_id"] or fresh["block_size"] != block_size:
-                        raise RuntimeError("la renovación cambió la identidad de la reserva")
+                        raise RuntimeError("renewal changed the reservation identity")
                     with reservation_lock:
                         current_blocks.update((block["index"], block) for block in fresh["blocks"])
                 except Exception as error:
@@ -348,10 +348,10 @@ class DfshaClient:
                 for future in as_completed(futures):
                     block = future.result()
                     stored_blocks.append(block)
-                    self._progress(f"  bloque {block['index']} -> {', '.join(block['stored_on'])}")
+                    self._progress(f"  block {block['index']} -> {', '.join(block['stored_on'])}")
             after = os.stat(local_path)
             if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                raise RuntimeError("el archivo local cambió durante la subida; no se publica")
+                raise RuntimeError("local file changed during the upload; not publishing")
             with reservation_lock:
                 if renewal_errors:
                     raise renewal_errors[0]
@@ -363,7 +363,7 @@ class DfshaClient:
             try:
                 self._request_controlnode("POST", "/files/upload/abort", json_body={"upload_id": plan["upload_id"]})
             except Exception:
-                pass  # Conservar el error original; la reserva tiene vencimiento.
+                pass  # Keep the original error; the reservation expires on its own.
             raise
         finally:
             stop_renewal.set()
@@ -372,17 +372,17 @@ class DfshaClient:
         return commit
 
     def _upload_block(self, local_path, block_size, block_plan):
-        """Envía el bloque al primer destino, que lo propaga a los demás.
+        """Sends the block to the first target, which forwards it to the rest.
 
-        Si un destino no responde después de los reintentos, el siguiente del
-        plan pasa a ser el primero. El ControlNode publica las copias que sí
-        quedaron y la reparación repone las demás.
+        If a target does not answer after the retries, the next one in the plan
+        becomes the first. The ControlNode publishes the copies that were stored
+        and repair restores the rest.
         """
         data = read_block(local_path, block_plan["index"], block_size)
         block_id = hashlib.sha256(data).hexdigest()
         targets = block_plan["targets"]
         if not targets:
-            raise RuntimeError("bloque sin destinos autorizados")
+            raise RuntimeError("block has no authorized targets")
         last_error = None
         for position, first in enumerate(targets):
             others = targets[position + 1:]
@@ -393,15 +393,15 @@ class DfshaClient:
             try:
                 response = with_network_retries(
                     lambda: self._request("PUT", self._block_url(first, block_id), data=data, headers=headers, timeout=BLOCK_TIMEOUT_SECONDS),
-                    f"bloque {block_plan['index']} -> {first['node']}",
+                    f"block {block_plan['index']} -> {first['node']}",
                 )
             except NETWORK_ERRORS as error:
                 last_error = error
-                self._progress(f"  {first['node']} no responde; se usa el siguiente destino del plan")
+                self._progress(f"  {first['node']} is not responding; using the next target in the plan")
                 continue
             stored_on = response.get("stored_on")
             if not isinstance(stored_on, list) or not stored_on:
-                raise RuntimeError("el DataNode no confirmó réplicas almacenadas")
+                raise RuntimeError("the DataNode did not confirm stored replicas")
             return {"index": block_plan["index"], "block_id": block_id, "size": len(data), "stored_on": stored_on}
         raise last_error
 
@@ -415,7 +415,7 @@ class DfshaClient:
     def _validate_plan(plan):
         block_size = plan["block_size"]
         if not isinstance(block_size, int) or not 0 < block_size <= MAX_BLOCK_SIZE:
-            raise RuntimeError("tamaño de bloque inválido en el plan")
+            raise RuntimeError("invalid block size in the plan")
         blocks = sorted(plan["blocks"], key=lambda block: block["index"])
         total = 0
         for index, block in enumerate(blocks):
@@ -423,16 +423,16 @@ class DfshaClient:
                                 and block["block_id"] == hashlib.sha256(b"").hexdigest()
                                 and bool(block["targets"]))
             if block["index"] != index or (block["size"] <= 0 and not empty_file_block) or block["size"] > block_size:
-                raise RuntimeError("plan de bloques incompleto o inválido")
+                raise RuntimeError("incomplete or invalid block plan")
             if index < len(blocks) - 1 and block["size"] != block_size:
-                raise RuntimeError("bloque intermedio incompleto en el plan")
+                raise RuntimeError("incomplete intermediate block in the plan")
             total += block["size"]
         if total != plan["size"]:
-            raise RuntimeError("el tamaño del plan no coincide con sus bloques")
+            raise RuntimeError("plan size does not match its blocks")
         return blocks
 
     def _read_block_resolver(self, remote_path, handle, plan):
-        """Renueva capacidades de lectura conservando la versión inicial."""
+        """Renews read capabilities while keeping the initial version."""
         lock = threading.Lock()
         current = {"time": time.monotonic(), "blocks": {block["index"]: block for block in plan["blocks"]}}
 
@@ -445,7 +445,7 @@ class DfshaClient:
                     old_blocks = sorted(identity(item) for item in plan["blocks"])
                     new_blocks = sorted(identity(item) for item in fresh["blocks"])
                     if (fresh["sha256"], fresh["size"], fresh["block_size"], new_blocks) != (plan["sha256"], plan["size"], plan["block_size"], old_blocks):
-                        raise RuntimeError("el archivo remoto cambió durante la lectura; vuelve a descargarlo")
+                        raise RuntimeError("remote file changed during the read; download it again")
                     current.update(time=time.monotonic(), blocks={item["index"]: item for item in fresh["blocks"]})
                 return current["blocks"][block["index"]]
         return resolve
@@ -466,14 +466,14 @@ class DfshaClient:
                 futures = [pool.submit(download, block) for block in blocks]
                 for future in as_completed(futures):
                     index, node = future.result()
-                    self._progress(f"  bloque {index} <- {node}")
+                    self._progress(f"  block {index} <- {node}")
             if file_sha256(partial) != plan["sha256"]:
-                raise RuntimeError("SHA-256 del archivo completo inválido; se conserva el destino anterior")
+                raise RuntimeError("invalid SHA-256 for the full file; keeping the previous destination")
             os.replace(partial, destination)
         finally:
             if os.path.exists(partial):
                 os.unlink(partial)
-        self._progress(f"Archivo reconstruido en {destination} ({plan['size']} bytes)")
+        self._progress(f"File rebuilt at {destination} ({plan['size']} bytes)")
         return {"path": destination, "size": plan["size"], "sha256": plan["sha256"]}
 
     def _download_block_into(self, partial_path, block_size, block):
@@ -490,17 +490,17 @@ class DfshaClient:
             try:
                 data = self._request("GET", self._block_url(target, block["block_id"]), headers=headers, timeout=BLOCK_TIMEOUT_SECONDS)
                 if not isinstance(data, bytes):
-                    raise RuntimeError("respuesta binaria inválida")
+                    raise RuntimeError("invalid binary response")
                 if byte_range is None:
                     if len(data) != block["size"] or hashlib.sha256(data).hexdigest() != block["block_id"]:
-                        raise RuntimeError("integridad de bloque inválida")
+                        raise RuntimeError("block integrity check failed")
                 elif len(data) == block["size"]:
-                    # Servidores que ignoran Range: verificar antes de recortar.
+                    # Servers that ignore Range: verify before slicing.
                     if hashlib.sha256(data).hexdigest() != block["block_id"]:
-                        raise RuntimeError("integridad de bloque inválida")
+                        raise RuntimeError("block integrity check failed")
                     data = data[byte_range[0]:byte_range[1] + 1]
                 elif len(data) != byte_range[1] - byte_range[0] + 1:
-                    raise RuntimeError("longitud de rango inválida")
+                    raise RuntimeError("invalid range length")
                 return block["index"], data, target["node"]
             except DfshaHttpError as error:
                 if error.status == 401:
@@ -508,12 +508,12 @@ class DfshaClient:
                 last_error = error
             except (RuntimeError,) + NETWORK_ERRORS as error:
                 last_error = error
-        raise last_error or RuntimeError("sin réplicas disponibles")
+        raise last_error or RuntimeError("no replicas available")
 
-    # RF3: leases de escritura y acceso a rangos.
+    # FR3: write leases and range access.
     def open(self, path, mode="r"):
         if mode not in ("r", "w"):
-            raise ValueError("modo debe ser r o w")
+            raise ValueError("mode must be r or w")
         absolute = self.path(path)
         result = self._request_controlnode("POST", "/files/open", json_body={"path": absolute, "mode": mode})
         self.handles[result["handle"]] = dict(path=absolute, mode=mode, expires_at=result.get("expires_at"))
@@ -538,7 +538,7 @@ class DfshaClient:
 
     def read(self, path, offset, length, output=None, handle=None):
         if offset < 0 or length < 0:
-            raise ValueError("offset y length deben ser no negativos")
+            raise ValueError("offset and length must be non-negative")
         plan = self._download_plan(path, handle)
         blocks = self._validate_plan(plan)
         resolve = self._read_block_resolver(path, handle, plan)
@@ -577,10 +577,10 @@ class DfshaClient:
 
     def write(self, handle, local_path, offset=0, workers=DEFAULT_WORKERS):
         if offset < 0:
-            raise ValueError("offset debe ser no negativo")
+            raise ValueError("offset must be non-negative")
         record = self.handles.get(handle)
         if not record or record.get("mode") != "w":
-            raise ValueError("handle escritor desconocido; utiliza open PATH --mode w o lock PATH")
+            raise ValueError("unknown write handle; use open PATH --mode w or lock PATH")
         descriptor, temporary = tempfile.mkstemp(prefix="dfsha-write-")
         os.close(descriptor)
         try:
@@ -599,12 +599,12 @@ class DfshaClient:
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Cliente CLI de DFSha (TLS, bloques y failover)")
-    parser.add_argument("--control", help="URLs de ControlNodes separadas por comas; también DFSHA_CONTROLS")
+    parser = argparse.ArgumentParser(description="DFSha CLI client (TLS, blocks and failover)")
+    parser.add_argument("--control", help="comma-separated ControlNode URLs; also DFSHA_CONTROLS")
     commands = parser.add_subparsers(dest="cmd", required=True)
     login = commands.add_parser("login")
     login.add_argument("username")
-    login.add_argument("password", nargs="?", help="se solicita de forma oculta si se omite")
+    login.add_argument("password", nargs="?", help="prompted without echo if omitted")
     commands.add_parser("pwd")
     commands.add_parser("status")
     commands.add_parser("cd").add_argument("path", nargs="?", default="/")
@@ -649,7 +649,7 @@ def main():
         if args.cmd == "login":
             client.login(args.username, args.password)
         elif not client.token:
-            raise ValueError("Primero ejecuta: python client/dfsha.py login USUARIO")
+            raise ValueError("Log in first: python client/dfsha.py login USERNAME")
         elif args.cmd == "pwd":
             print(client.cwd)
         elif args.cmd == "status":
@@ -674,7 +674,7 @@ def main():
         print(f"DFSha: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("DFSha: operación interrumpida", file=sys.stderr)
+        print("DFSha: operation interrupted", file=sys.stderr)
         return 130
     return 0
 
