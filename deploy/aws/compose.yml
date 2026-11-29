@@ -1,7 +1,7 @@
-# Un ControlNode y un DataNode por máquina virtual. Se ejecuta en cada VM desde
-# la raíz del repositorio, cada una con su archivo de configuración:
+# One ControlNode and one DataNode per virtual machine. Run it on each VM from
+# the repository root, each with its own configuration file:
 #   docker compose --env-file deploy/aws/vm1.env -f deploy/aws/compose.yml up -d --build
-# Para una VM que solo agrega un DataNode, terminar el comando con "data".
+# For a VM that only adds a DataNode, end the command with "data".
 
 x-security: &security
   TLS_CERT: /secrets/cluster.crt
@@ -15,16 +15,16 @@ services:
   control:
     image: dfsha-controlnode:aws
     build: {context: ../.., dockerfile: docker/controlnode.Dockerfile}
-    # Red del host: los nodos se hablan por la IP privada de cada VM.
+    # Host networking: nodes talk over each VM's private IP.
     network_mode: host
     restart: unless-stopped
     environment:
       <<: *security
-      NODE_ID: ${CN_ID:?falta CN_ID}
-      CN_ADDR: ${PRIVATE_IP:?falta PRIVATE_IP}:8000
+      NODE_ID: ${CN_ID:?missing CN_ID}
+      CN_ADDR: ${PRIVATE_IP:?missing PRIVATE_IP}:8000
       RAFT_ADDR: ${PRIVATE_IP}:9000
       RAFT_ADVERTISE: ${PRIVATE_IP}:9000
-      CN_PEERS: ${CN_PEERS:?falta CN_PEERS}
+      CN_PEERS: ${CN_PEERS:?missing CN_PEERS}
       USERS_FILE: /secrets/users.json
       METADATA_DIR: /metadata
       REPLICATION_FACTOR: ${REPLICATION_FACTOR:-2}
@@ -46,10 +46,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *security
-      NODE_ID: ${DN_ID:?falta DN_ID}
+      NODE_ID: ${DN_ID:?missing DN_ID}
       DN_ADDR: ${PRIVATE_IP}:8001
       ADVERTISE_URL: https://${PRIVATE_IP}:8001
-      CONTROL_URLS: ${CONTROL_URLS:?falta CONTROL_URLS}
+      CONTROL_URLS: ${CONTROL_URLS:?missing CONTROL_URLS}
       STORAGE_DIR: /data
       CAPACITY_BYTES: ${CAPACITY_BYTES:-1073741824}
     volumes:

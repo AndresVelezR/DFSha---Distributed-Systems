@@ -1,5 +1,5 @@
-# Docker Compose local: tres votos Raft independientes y tres DataNodes.
-# Inicializar: python scripts/setup.py ; docker compose up -d --build
+# Local Docker Compose cluster: three independent Raft voters and three DataNodes.
+# Bootstrap: python scripts/setup.py ; docker compose up -d --build
 x-security-env: &security-env
   TLS_CERT: /secrets/cluster.crt
   TLS_KEY: /secrets/cluster.key
@@ -132,15 +132,15 @@ services:
       context: .
       dockerfile: docker/client.Dockerfile
     profiles: [tools]
-    # Mismo usuario que el de la máquina (1000 en Ubuntu y en EC2), para que
-    # los archivos que descarga en /work no queden de root.
+    # Same user as the host (1000 on Ubuntu and EC2), so files downloaded
+    # into /work are not owned by root.
     user: "${DFSHA_UID:-1000}:${DFSHA_GID:-1000}"
     working_dir: /work
     environment:
       DFSHA_CONTROLS: https://cn1:8000,https://cn2:8000,https://cn3:8000
       DFSHA_CA: /secrets/ca.crt
       DFSHA_SESSION: /session/session.json
-    # Sin depends_on: una lectura durante una falla no vuelve a encender nodos.
+    # No depends_on: a read during a failure must not restart stopped nodes.
     volumes: ["./:/work", "./.secrets:/secrets:ro", "client-session:/session"]
     networks: [dfsha]
 
