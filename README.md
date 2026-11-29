@@ -1,6 +1,6 @@
 # DFSha — Highly Available Distributed File System
 
-[![DFSha tests](https://github.com/AndresVelezR/DFSha---Distributed-Systems/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresVelezR/DFSha---Distributed-Systems/actions/workflows/ci.yml)
+[![DFSha tests](https://github.com/AndresVelezR/dfsha-distributed-file-system/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresVelezR/dfsha-distributed-file-system/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
@@ -174,7 +174,7 @@ See [deploy/aws/README.md](deploy/aws/README.md) for a step-by-step multi-VM dep
 
 ## Design reports
 
-The full design, APIs, algorithms and test results are documented in the course reports (Spanish):
+The full design, APIs, algorithms and test results are documented in the design reports (Spanish):
 
 - [Milestone 1 — Specification](docs/reports/milestone-1/milestone-1-specification.pdf)
 - [Milestone 2 — Architecture and communications](docs/reports/milestone-2/milestone-2-architecture-and-communications.pdf)
@@ -182,8 +182,7 @@ The full design, APIs, algorithms and test results are documented in the course 
 
 ## Authors
 
-Built for ST0263 Special Topics in Telematics / SI3007 Distributed Systems at Universidad EAFIT (2026-2)
-by **Andrés Vélez Rendón** and **Jose Luis Restrepo**.
+Built by **Andrés Vélez Rendón** and **Jose Luis Restrepo**.
 
 Andrés Vélez Rendón authored most of the codebase (43 of 46 commits), including:
 
