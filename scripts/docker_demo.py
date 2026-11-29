@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Se ejecuta dentro de client; conserva archivos y métricas sin secretos."""
+"""Runs inside the client container; keeps files and metrics, never secrets."""
 import argparse
 import hashlib
 import json
@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--size-mib", type=int, default=24)
     args = parser.parse_args()
     if not 1 <= args.size_mib <= 512:
-        parser.error("tamaño de prueba fuera de rango")
+        parser.error("test size out of range")
     report = {"status": "running", "checks": [], "metrics": {}}
     root = Path(__file__).resolve().parent.parent
     folder = root / "demo-files"
@@ -32,7 +32,7 @@ def main():
 
     def check(name, condition=True, details=None):
         if not condition:
-            raise RuntimeError("Prueba fallida: " + name)
+            raise RuntimeError("Check failed: " + name)
         report["checks"].append({"name": name, "passed": True, "details": details})
         print("PASS " + name, flush=True)
 
@@ -41,7 +41,7 @@ def main():
             username, password = secret.readline().strip().split(maxsplit=1)
         client.login(username, password)
         password = None
-        check("autenticación con credenciales generadas")
+        check("login with generated credentials")
 
         deadline = time.monotonic() + 60
         while True:
@@ -49,7 +49,7 @@ def main():
             if sum(bool(node.get("alive")) for node in topology.get("nodes", [])) >= 3:
                 break
             if time.monotonic() >= deadline:
-                raise RuntimeError("se requieren tres DataNodes registrados para demostrar RF 2")
+                raise RuntimeError("three registered DataNodes are required to demonstrate FR2")
             time.sleep(.5)
         client.mkdir(remote)
         client.cd(remote)
@@ -67,10 +67,10 @@ def main():
         check("put/get y SHA-256", file_sha256(copied) == digest, {"bytes": source.stat().st_size, "sha256": digest})
         metadata = client.stat("original.bin")
         blocks = metadata["blocks"]
-        check("múltiples bloques para archivo grande", len(blocks) > 1 if args.size_mib > 8 else len(blocks) >= 1,
+        check("large file split into multiple blocks", len(blocks) > 1 if args.size_mib > 8 else len(blocks) >= 1,
               {"blocks": len(blocks), "block_size": metadata["block_size"],
                "replicas": [{"index": block["index"], "stored_on": block["stored_on"]} for block in blocks]})
-        check("réplicas en nodos diferentes", all(len(set(block["stored_on"])) >= 2 for block in blocks))
+        check("replicas on different nodes", all(len(set(block["stored_on"])) >= 2 for block in blocks))
         offset = metadata["block_size"] - 3 if source.stat().st_size > metadata["block_size"] else 0
         ranged = folder / (run + "-range.bin")
         opened = client.open("original.bin", "r")
@@ -79,7 +79,7 @@ def main():
         with open(source, "rb") as original:
             original.seek(offset)
             expected_range = original.read(11)
-        check("open/read rango/close", ranged.read_bytes() == expected_range)
+        check("open/range read/close", ranged.read_bytes() == expected_range)
         patch = folder / (run + "-patch.bin")
         patch.write_bytes(b"DFSha COW")
         writer = client.lock("original.bin")
@@ -97,7 +97,7 @@ def main():
         empty_copy = folder / (run + "-empty-copy.bin")
         client.put(empty, "empty.bin")
         client.get("empty.bin", empty_copy)
-        check("archivo vacío roundtrip", empty_copy.stat().st_size == 0 and file_sha256(empty_copy) == hashlib.sha256(b"").hexdigest())
+        check("empty file roundtrip", empty_copy.stat().st_size == 0 and file_sha256(empty_copy) == hashlib.sha256(b"").hexdigest())
         client.mv("empty.bin", "renamed.bin")
         client.rm("renamed.bin")
         client.rm("original.bin")
@@ -107,14 +107,14 @@ def main():
         status = client._request_controlnode("GET", "/cluster/status")
         report["topology"] = {"nodes": [{"node_id": node.get("node_id"), "used": node.get("used")} for node in status.get("nodes", [])]}
         report["status"] = "passed"
-        print("Métricas reales: " + json.dumps(report["metrics"], ensure_ascii=False), flush=True)
-        print("Resultados: " + str(result_file), flush=True)
+        print("Measured metrics: " + json.dumps(report["metrics"], ensure_ascii=False), flush=True)
+        print("Results: " + str(result_file), flush=True)
         return 0
     except Exception as error:
         report["status"] = "failed"
-        # No serializar sesiones ni respuestas que contengan capacidades.
+        # Never serialize sessions or responses that contain capabilities.
         report["error"] = type(error).__name__ + ": " + str(error)
-        print("DEMO FALLÓ: " + str(error), file=sys.stderr)
+        print("DEMO FAILED: " + str(error), file=sys.stderr)
         return 1
     finally:
         result_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

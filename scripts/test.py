@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Corre todas las pruebas: unitarias de Go y Python, go vet y la integración."""
+"""Runs every test: Go and Python unit tests, go vet and the integration test."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--go", help="ruta del ejecutable de Go")
-    parser.add_argument("--extended", action="store_true", help="incluir los escenarios lentos de la integración")
+    parser.add_argument("--go", help="path to the Go executable")
+    parser.add_argument("--extended", action="store_true", help="include the slow integration scenarios")
     args = parser.parse_args()
     go = find_go(args.go)
     commands = [[go, "test", "./..."], [go, "vet", "./..."],

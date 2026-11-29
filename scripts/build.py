@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compila admin, controlnode y datanode en bin/. Requiere Go 1.25 o superior."""
+"""Builds admin, controlnode and datanode into bin/. Requires Go 1.25 or later."""
 import argparse
 import os
 from pathlib import Path
@@ -13,13 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 def find_go(explicit=None):
     candidate = explicit or os.environ.get("GO_BINARY") or shutil.which("go")
     if not candidate:
-        raise RuntimeError("Go no está en el PATH; instálalo o indica --go RUTA")
+        raise RuntimeError("Go is not on PATH; install it or pass --go PATH")
     return candidate
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--go", help="ruta del ejecutable de Go")
+    parser.add_argument("--go", help="path to the Go executable")
     args = parser.parse_args()
     try:
         go = find_go(args.go)
