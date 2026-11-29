@@ -7,10 +7,9 @@ import (
 	"dfsha/internal/common"
 )
 
-// downloadPlan devuelve, para cada bloque, las réplicas que están en DataNodes
-// vivos con un permiso de lectura de un minuto para cada una. El cliente
-// descarga directamente de los DataNodes y pasa a la siguiente réplica si una
-// falla.
+// downloadPlan returns, for each block, the replicas stored on live DataNodes,
+// each with a one-minute read permission. The client downloads straight from
+// the DataNodes and falls back to the next replica if one fails.
 func (s *Server) downloadPlan(w http.ResponseWriter, r *http.Request) {
 	p, ok := remote(w, r.URL.Query().Get("path"))
 	if !ok {
@@ -34,7 +33,7 @@ func (s *Server) downloadPlan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if f == nil {
-		fail(w, 404, "archivo no existe")
+		fail(w, 404, "file not found")
 		return
 	}
 	blocks := []map[string]any{}
@@ -47,7 +46,7 @@ func (s *Server) downloadPlan(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(targets) == 0 {
-			fail(w, 503, "bloque sin réplicas vivas")
+			fail(w, 503, "block has no live replicas")
 			return
 		}
 		blocks = append(blocks, map[string]any{"index": b.Index, "block_id": b.BlockID, "size": b.Size, "targets": targets, "replicas": targets})

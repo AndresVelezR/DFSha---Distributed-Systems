@@ -1,5 +1,5 @@
-// Package common reúne lo que comparten ControlNode y DataNode: secretos,
-// TLS, el cliente HTTP y los permisos firmados (tokens) con HMAC.
+// Package common holds what ControlNode and DataNode share: secrets, TLS,
+// the HTTP client and the HMAC-signed permissions (tokens).
 package common
 
 import (
@@ -41,7 +41,7 @@ func secret(k string) (string, error) {
 	if v := os.Getenv(k); v != "" {
 		return v, nil
 	}
-	return "", fmt.Errorf("%s o %s_FILE obligatorio", k, k)
+	return "", fmt.Errorf("%s or %s_FILE is required", k, k)
 }
 func LoadConfig() (Config, error) {
 	c := Config{TLSCert: Env("TLS_CERT", ".secrets/cluster.crt"), TLSKey: Env("TLS_KEY", ".secrets/cluster.key"), TLSCA: Env("TLS_CA", ".secrets/ca.crt"), Insecure: Env("DFSHA_INSECURE", "false") == "true"}
@@ -51,7 +51,7 @@ func LoadConfig() (Config, error) {
 		return c, e
 	}
 	if len(c.ClusterKey) < 32 {
-		return c, errors.New("CLUSTER_KEY debe tener al menos 32 caracteres")
+		return c, errors.New("CLUSTER_KEY must be at least 32 characters long")
 	}
 	for _, p := range []struct {
 		k   string
@@ -63,7 +63,7 @@ func LoadConfig() (Config, error) {
 		}
 		*p.out, err = hex.DecodeString(s)
 		if err != nil || len(*p.out) != 32 {
-			return c, fmt.Errorf("%s debe tener 64 dígitos hexadecimales", p.k)
+			return c, fmt.Errorf("%s must be 64 hexadecimal digits", p.k)
 		}
 	}
 	if !c.Insecure {
@@ -84,7 +84,7 @@ func TLSConfig(c Config, server, mutual bool) (*tls.Config, error) {
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
-		return nil, errors.New("CA inválida")
+		return nil, errors.New("invalid CA")
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}, RootCAs: pool, ClientCAs: pool}
 	if server && mutual {
@@ -93,9 +93,9 @@ func TLSConfig(c Config, server, mutual bool) (*tls.Config, error) {
 	return cfg, nil
 }
 
-// HTTPClient es el cliente para hablar con otros nodos. Verifica el
-// certificado con la CA del clúster y no espera más de 5 s para conectar,
-// para que una máquina apagada se detecte rápido en vez de colgar al nodo.
+// HTTPClient is the client used to talk to other nodes. It verifies the
+// certificate against the cluster CA and waits at most 5 s to connect, so a
+// machine that is down is detected quickly instead of hanging the node.
 func HTTPClient(c Config) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
@@ -132,7 +132,7 @@ func Verify(token string, key []byte) (Claims, error) {
 	var c Claims
 	p := strings.Split(token, ".")
 	if len(p) != 2 || len(token) > 4096 {
-		return c, errors.New("token inválido")
+		return c, errors.New("invalid token")
 	}
 	sig, e := base64.RawURLEncoding.DecodeString(p[1])
 	if e != nil {
@@ -141,7 +141,7 @@ func Verify(token string, key []byte) (Claims, error) {
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte(p[0]))
 	if !hmac.Equal(sig, h.Sum(nil)) {
-		return c, errors.New("firma inválida")
+		return c, errors.New("invalid signature")
 	}
 	b, e := base64.RawURLEncoding.DecodeString(p[0])
 	if e != nil {
@@ -151,7 +151,7 @@ func Verify(token string, key []byte) (Claims, error) {
 		return c, e
 	}
 	if c.Exp <= time.Now().Unix() {
-		return c, errors.New("token vencido")
+		return c, errors.New("token expired")
 	}
 	return c, nil
 }

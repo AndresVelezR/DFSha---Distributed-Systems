@@ -36,24 +36,24 @@ func random(n int) string {
 	return hex.EncodeToString(b)
 }
 func main() {
-	out := flag.String("out", ".secrets", "directorio privado")
-	hosts := flag.String("hosts", "localhost,127.0.0.1,cn1,cn2,cn3,dn1,dn2,dn3,dn4", "SAN adicionales separados por coma")
-	user := flag.String("user", "demo", "usuario")
-	passFile := flag.String("password-file", "", "archivo de contraseña, o aleatoria")
-	add := flag.Bool("add-user", false, "agrega usuario sin regenerar claves")
-	renew := flag.Bool("renew-cert", false, "reemite certificado con CA existente sin modificar claves de datos ni usuarios")
+	out := flag.String("out", ".secrets", "private output directory")
+	hosts := flag.String("hosts", "localhost,127.0.0.1,cn1,cn2,cn3,dn1,dn2,dn3,dn4", "additional comma-separated SANs")
+	user := flag.String("user", "demo", "username")
+	passFile := flag.String("password-file", "", "password file (random password if empty)")
+	add := flag.Bool("add-user", false, "add a user without regenerating keys")
+	renew := flag.Bool("renew-cert", false, "reissue the certificate with the existing CA, keeping data keys and users")
 	flag.Parse()
 	if *renew {
 		must(renewCertificate(*out, *hosts))
-		fmt.Println("Certificado reemitido; reinicia los nodos para cargarlo.")
+		fmt.Println("Certificate reissued; restart the nodes to load it.")
 		return
 	}
 	if !regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`).MatchString(*user) {
-		must(fmt.Errorf("usuario inválido"))
+		must(fmt.Errorf("invalid username"))
 	}
 	if !*add {
 		if _, e := os.Stat(filepath.Join(*out, "cluster.key")); e == nil {
-			must(fmt.Errorf("ya existen secretos en %s; no se sobrescriben", *out))
+			must(fmt.Errorf("secrets already exist in %s; refusing to overwrite them", *out))
 		}
 	}
 	must(os.MkdirAll(*out, 0700))
@@ -65,7 +65,7 @@ func main() {
 		password = strings.TrimSpace(string(b))
 	}
 	if len(password) < 12 || len(password) > 72 {
-		must(fmt.Errorf("la contraseña debe tener entre 12 y 72 bytes"))
+		must(fmt.Errorf("password must be between 12 and 72 bytes"))
 	}
 	users := map[string]string{}
 	if *add {
@@ -76,7 +76,7 @@ func main() {
 	hash, e := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	must(e)
 	if _, ok := users[*user]; ok {
-		must(fmt.Errorf("usuario ya existe"))
+		must(fmt.Errorf("user already exists"))
 	}
 	users[*user] = string(hash)
 	b, _ := json.MarshalIndent(users, "", "  ")
@@ -128,5 +128,5 @@ func main() {
 		write("cluster.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 		write("cluster.key", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
 	}
-	fmt.Printf("Configuración privada lista en %s. Credenciales en credentials.txt; no publicar este directorio.\n", *out)
+	fmt.Printf("Private configuration ready in %s. Credentials are in credentials.txt; never publish this directory.\n", *out)
 }

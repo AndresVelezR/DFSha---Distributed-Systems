@@ -26,13 +26,13 @@ func (n *Node) blockReport() error {
 	return n.postControl("/cluster/blockreport", map[string]any{"node_id": n.ID, "blocks": blocks})
 }
 
-// Registro, señales de vida y reportes se reintentan durante elecciones.
+// Registration, heartbeats and reports are retried during elections.
 func (n *Node) controlLoop(ctx context.Context) {
 	if err := n.register(); err != nil {
-		log.Printf("registro inicial: %v", err)
+		log.Printf("initial registration: %v", err)
 	}
 	if err := n.blockReport(); err != nil {
-		log.Printf("reporte inicial: %v", err)
+		log.Printf("initial block report: %v", err)
 	}
 	hb := time.NewTicker(interval("HEARTBEAT_MS", 3*time.Second))
 	report := time.NewTicker(interval("REPORT_MS", 30*time.Second))
@@ -57,15 +57,15 @@ func (n *Node) controlLoop(ctx context.Context) {
 	}
 }
 
-// Contacta a todos los ControlNodes; basta que uno acepte. Los seguidores
-// pueden responder 503 hasta que haya un líder con mayoría disponible.
+// Contacts every ControlNode; one acceptance is enough. Followers may answer
+// 503 until a leader with an available majority exists.
 func (n *Node) postControl(endpoint string, body any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	// Se envía a los tres ControlNodes en paralelo, con un plazo cada uno,
-	// para que uno caído no retrase el heartbeat que le llega al líder.
+	// Sent to all three ControlNodes in parallel, each with its own deadline,
+	// so a dead one does not delay the heartbeat that reaches the leader.
 	results := make(chan error, len(n.ControlURLs))
 	for _, base := range n.ControlURLs {
 		go func(base string) { results <- n.postOneControl(base, endpoint, b) }(base)
@@ -83,7 +83,7 @@ func (n *Node) postControl(endpoint string, body any) error {
 		return nil
 	}
 	if lastErr == nil {
-		lastErr = errors.New("no hay ControlNodes configurados")
+		lastErr = errors.New("no ControlNodes configured")
 	}
 	return lastErr
 }

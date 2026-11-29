@@ -23,7 +23,7 @@ func fail(w http.ResponseWriter, status int, message string) {
 
 func (n *Node) health(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		fail(w, http.StatusMethodNotAllowed, "método no permitido")
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	common.JSON(w, http.StatusOK, map[string]any{"status": "ok", "node_id": n.ID})
@@ -49,7 +49,7 @@ func (n *Node) authorize(r *http.Request, kind, id string) (common.Claims, bool)
 func (n *Node) blocks(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/blocks/"), "/")
 	if len(parts) == 0 || !validID(parts[0]) || len(parts) > 2 || (len(parts) == 2 && parts[1] != "replicate") {
-		fail(w, http.StatusBadRequest, "block id debe ser SHA-256 hexadecimal en minúsculas")
+		fail(w, http.StatusBadRequest, "block id must be a lowercase hexadecimal SHA-256")
 		return
 	}
 	id := parts[0]
@@ -61,45 +61,45 @@ func (n *Node) blocks(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		claims, ok := n.authorize(r, "block-write", id)
 		if !ok {
-			fail(w, http.StatusUnauthorized, "capacidad de escritura no válida")
+			fail(w, http.StatusUnauthorized, "invalid write capability")
 			return
 		}
 		n.putBlock(w, r, id, claims)
 	case http.MethodGet, http.MethodHead:
 		if _, ok := n.authorize(r, "block-read", id); !ok {
-			fail(w, http.StatusUnauthorized, "capacidad de lectura no válida")
+			fail(w, http.StatusUnauthorized, "invalid read capability")
 			return
 		}
 		n.getBlock(w, r, id)
 	case http.MethodDelete:
 		if !n.clusterAuthorized(r) {
-			fail(w, http.StatusUnauthorized, "requiere autenticación interna")
+			fail(w, http.StatusUnauthorized, "cluster authentication required")
 			return
 		}
 		n.deleteBlock(w, r, id)
 	default:
-		fail(w, http.StatusMethodNotAllowed, "método no permitido")
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
 }
 
-// Cada bloque AES-GCM se autentica completo. La memoria está acotada por el
-// máximo de 64 MiB por solicitud; nunca se carga un archivo completo.
+// Each AES-GCM block is authenticated as a whole. Memory is bounded by the
+// 64 MiB per-request maximum; a whole file is never loaded.
 func (n *Node) putBlock(w http.ResponseWriter, r *http.Request, id string, claims common.Claims) {
 	limit := maxBlockSize
 	if claims.MaxSize > 0 && claims.MaxSize < limit {
 		limit = claims.MaxSize
 	}
 	if r.ContentLength > limit {
-		fail(w, http.StatusRequestEntityTooLarge, "bloque excede el tamaño autorizado")
+		fail(w, http.StatusRequestEntityTooLarge, "block exceeds the authorized size")
 		return
 	}
 	plain, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		fail(w, http.StatusBadRequest, "no se pudo leer bloque")
+		fail(w, http.StatusBadRequest, "could not read block")
 		return
 	}
 	if int64(len(plain)) > limit {
-		fail(w, http.StatusRequestEntityTooLarge, "bloque excede el tamaño autorizado")
+		fail(w, http.StatusRequestEntityTooLarge, "block exceeds the authorized size")
 		return
 	}
 	if hashID(plain) != id {
@@ -116,22 +116,22 @@ func (n *Node) putBlock(w http.ResponseWriter, r *http.Request, id string, claim
 		if errors.Is(err, errCapacity) {
 			fail(w, http.StatusInsufficientStorage, err.Error())
 		} else {
-			log.Printf("almacenar %s: %v", id, err)
-			fail(w, http.StatusInternalServerError, "falló almacenamiento de bloque")
+			log.Printf("store %s: %v", id, err)
+			fail(w, http.StatusInternalServerError, "failed to store block")
 		}
 		return
 	}
 	if claims.User != "" {
 		if err := n.recordOwner(id, claims.User); err != nil {
-			fail(w, 500, "falló registro de autoría del bloque")
+			fail(w, 500, "failed to record block ownership")
 			return
 		}
 	}
 	stored := []string{n.ID}
-	// Un reintento debe propagar incluso si el primario ya tenía el bloque.
+	// A retry must forward even if the primary already had the block.
 	for _, target := range targets {
 		if err := n.forwardBlock(r.Context(), target, id, plain, false); err != nil {
-			log.Printf("réplica %s -> %s: %v", id, target.Node, err)
+			log.Printf("replica %s -> %s: %v", id, target.Node, err)
 			continue
 		}
 		stored = append(stored, target.Node)
@@ -146,15 +146,15 @@ func (n *Node) putBlock(w http.ResponseWriter, r *http.Request, id string, claim
 func (n *Node) getBlock(w http.ResponseWriter, r *http.Request, id string) {
 	if user := r.Header.Get("X-Block-Owner"); user != "" {
 		if !n.clusterAuthorized(r) {
-			fail(w, 401, "requiere autenticación interna")
+			fail(w, 401, "cluster authentication required")
 			return
 		}
 		if !n.hasOwner(id, user) {
-			fail(w, 404, "esta cuenta no ha presentado el contenido del bloque")
+			fail(w, 404, "this account has not presented the block content")
 			return
 		}
 	}
-	// HEAD sobre un bloque ya verificado responde sin descifrar 64 MiB.
+	// HEAD on an already verified block answers without decrypting 64 MiB.
 	if r.Method == http.MethodHead {
 		if size, ok := n.verifiedSize(id); ok {
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -167,11 +167,11 @@ func (n *Node) getBlock(w http.ResponseWriter, r *http.Request, id string) {
 	plain, err := n.readBlock(id)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fail(w, http.StatusNotFound, "bloque no existe")
+			fail(w, http.StatusNotFound, "block not found")
 		} else {
-			log.Printf("integridad %s: %v", id, err)
+			log.Printf("integrity %s: %v", id, err)
 			n.forgetVerified(id)
-			fail(w, http.StatusInternalServerError, "bloque corrupto o ilegible")
+			fail(w, http.StatusInternalServerError, "block is corrupt or unreadable")
 		}
 		return
 	}
@@ -189,42 +189,42 @@ func (n *Node) deleteBlock(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	n.storageMu.Unlock()
 	if err != nil && !os.IsNotExist(err) {
-		fail(w, http.StatusInternalServerError, "falló eliminación")
+		fail(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
-	// Idempotente ante pérdida de la respuesta de una eliminación previa.
+	// Idempotent if the response to a previous delete was lost.
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (n *Node) replicate(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPost {
-		fail(w, http.StatusMethodNotAllowed, "método no permitido")
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	if !n.clusterAuthorized(r) {
-		fail(w, http.StatusUnauthorized, "requiere autenticación interna")
+		fail(w, http.StatusUnauthorized, "cluster authentication required")
 		return
 	}
 	var body struct {
 		Target forwardTarget `json:"target"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil || body.Target.Node == "" || body.Target.Node == n.ID || n.validURL(body.Target.URL) != nil {
-		fail(w, http.StatusBadRequest, "destino de réplica no válido")
+		fail(w, http.StatusBadRequest, "invalid replica target")
 		return
 	}
 	plain, err := n.readBlock(id)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fail(w, http.StatusNotFound, "bloque no existe")
+			fail(w, http.StatusNotFound, "block not found")
 		} else {
 			n.forgetVerified(id)
-			fail(w, http.StatusInternalServerError, "bloque corrupto o ilegible")
+			fail(w, http.StatusInternalServerError, "block is corrupt or unreadable")
 		}
 		return
 	}
 	if err := n.forwardBlock(r.Context(), body.Target, id, plain, true); err != nil {
-		log.Printf("reparación %s -> %s: %v", id, body.Target.Node, err)
-		fail(w, http.StatusBadGateway, "falló transferencia de réplica")
+		log.Printf("repair %s -> %s: %v", id, body.Target.Node, err)
+		fail(w, http.StatusBadGateway, "replica transfer failed")
 		return
 	}
 	common.JSON(w, http.StatusOK, map[string]any{"block_id": id, "size": len(plain), "stored_on": []string{n.ID, body.Target.Node}})
@@ -232,11 +232,11 @@ func (n *Node) replicate(w http.ResponseWriter, r *http.Request, id string) {
 
 func (n *Node) inventory(w http.ResponseWriter, r *http.Request) {
 	if !n.clusterAuthorized(r) {
-		fail(w, http.StatusUnauthorized, "requiere autenticación interna")
+		fail(w, http.StatusUnauthorized, "cluster authentication required")
 		return
 	}
 	if r.Method != http.MethodGet {
-		fail(w, http.StatusMethodNotAllowed, "método no permitido")
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	blocks, used := n.localInventory()

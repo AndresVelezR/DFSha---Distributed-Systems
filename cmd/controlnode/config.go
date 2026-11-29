@@ -11,22 +11,22 @@ import (
 
 const megabyte = 1024 * 1024
 
-// maxBlocksPerFile limita el tamaño de un manifiesto. Con bloques de 64 MiB
-// equivale a archivos de más de 6 TiB.
+// maxBlocksPerFile caps the size of a manifest. With 64 MiB blocks this
+// allows files larger than 6 TiB.
 const maxBlocksPerFile = 100000
 
 type BlockSizing struct{ Min, Max, BlocksPerNode int64 }
 
-// Config son los parámetros del ControlNode. Todos se leen de variables de
-// entorno al arrancar, así que se cambian sin recompilar.
+// Config holds the ControlNode parameters. All of them are read from
+// environment variables at startup, so they change without recompiling.
 type Config struct {
-	Addr          string // API HTTPS, por ejemplo :8000
-	NodeID        string // cn-01, cn-02 o cn-03
-	DataDir       string // registro de Raft y snapshots
-	RaftAddr      string // dónde escucha Raft, por ejemplo :9000
-	RaftAdvertise string // cómo lo alcanzan los otros ControlNodes
-	Peers         string // los tres ControlNodes: id@host:raft@https://host:api
-	UsersFile     string // usuario -> hash bcrypt
+	Addr          string // HTTPS API, e.g. :8000
+	NodeID        string // cn-01, cn-02 or cn-03
+	DataDir       string // Raft log and snapshots
+	RaftAddr      string // where Raft listens, e.g. :9000
+	RaftAdvertise string // how the other ControlNodes reach it
+	Peers         string // the three ControlNodes: id@host:raft@https://host:api
+	UsersFile     string // username -> bcrypt hash
 	Security      common.Config
 
 	ReplicationFactor   int
@@ -36,12 +36,12 @@ type Config struct {
 	WriteLeaseTTL       time.Duration
 	MaintenanceInterval time.Duration
 	GCGrace             time.Duration
-	FullThreshold       float64 // fracción de capacidad a la que un nodo deja de recibir bloques
-	RebalanceThreshold  float64 // diferencia de ocupación que dispara el rebalanceo
+	FullThreshold       float64 // fraction of capacity at which a node stops receiving blocks
+	RebalanceThreshold  float64 // usage difference that triggers rebalancing
 }
 
-// HeartbeatTimeout es cuánto tiempo sin heartbeat basta para dar a un
-// DataNode por caído: 3 s x 3 = 9 s con los valores por defecto.
+// HeartbeatTimeout is how long without a heartbeat before a DataNode is
+// considered down: 3 s x 3 = 9 s with the default values.
 func (c Config) HeartbeatTimeout() time.Duration {
 	return c.HeartbeatInterval * time.Duration(c.HeartbeatMisses)
 }
@@ -51,7 +51,7 @@ func getenv(k, d string) string { return common.Env(k, d) }
 func envInt(k string, d int) (int, error) {
 	v, e := strconv.Atoi(getenv(k, strconv.Itoa(d)))
 	if e != nil || v < 1 {
-		return 0, fmt.Errorf("%s debe ser un entero positivo", k)
+		return 0, fmt.Errorf("%s must be a positive integer", k)
 	}
 	return v, nil
 }
@@ -96,15 +96,15 @@ func loadConfig() (Config, error) {
 		RebalanceThreshold:  float64(ints["REBALANCE_THRESHOLD_PERCENT"]) / 100,
 	}
 	if c.BlockSizing.Min < 8*megabyte || c.BlockSizing.Max > 64*megabyte || c.BlockSizing.Max < c.BlockSizing.Min {
-		return c, fmt.Errorf("el tamaño de bloque debe estar entre 8 y 64 MiB")
+		return c, fmt.Errorf("block size must be between 8 and 64 MiB")
 	}
 	if c.FullThreshold > 1 || c.RebalanceThreshold > 1 {
-		return c, fmt.Errorf("los umbrales de ocupación no pueden pasar de 100")
+		return c, fmt.Errorf("usage thresholds cannot exceed 100")
 	}
-	// Los permisos de lectura y escritura de bloques duran hasta 60 s; la
-	// gracia de borrado tiene que ser mayor para no borrar algo en uso.
+	// Block read and write permissions last up to 60 s; the deletion grace
+	// period must be longer so nothing still in use gets deleted.
 	if c.GCGrace < 2*time.Minute {
-		return c, fmt.Errorf("GC_GRACE_SECONDS debe ser al menos 120")
+		return c, fmt.Errorf("GC_GRACE_SECONDS must be at least 120")
 	}
 	if _, e = os.Stat(c.UsersFile); e != nil {
 		return c, e

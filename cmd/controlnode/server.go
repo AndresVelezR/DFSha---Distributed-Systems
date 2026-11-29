@@ -11,35 +11,35 @@ import (
 	"github.com/hashicorp/raft"
 )
 
-// retiredReplica es una copia que dejó de ser una ubicación activa (por
-// rebalanceo o porque sobraba) y que se borra físicamente después de At.
+// retiredReplica is a copy that is no longer an active location (because of
+// rebalancing or because it was surplus) and is physically deleted after At.
 type retiredReplica struct {
 	Node, Block string
 	At          time.Time
 }
 
-// Server es un ControlNode. Los metadatos (State) viven en la máquina de
-// estados de Raft y son iguales en los tres ControlNodes. Lo demás es memoria
-// local del líder que se reconstruye sola: los DataNodes vuelven a mandar
-// heartbeat al líder nuevo y el inventario se vuelve a pedir.
+// Server is a ControlNode. Metadata (State) lives in the Raft state machine
+// and is identical on all three ControlNodes. Everything else is the leader's
+// local memory and rebuilds itself: DataNodes send heartbeats to the new
+// leader and inventories are requested again.
 type Server struct {
 	cfg  Config
 	fsm  *metadataFSM
 	raft *raft.Raft
 
-	// op serializa las peticiones: cada una lee el estado, decide y lo
-	// publica por Raft sin que otra se le cruce en medio.
+	// op serializes requests: each one reads the state, decides and publishes
+	// it through Raft without another request interleaving.
 	op sync.Mutex
 
-	nodes       map[string]*NodeInfo // DataNodes conocidos, por node_id
+	nodes       map[string]*NodeInfo // known DataNodes, by node_id
 	retired     map[string]retiredReplica
 	orphanSince map[string]time.Time
-	users       map[string]string             // usuario -> hash bcrypt
-	peerHTTP    map[raft.ServerAddress]string // dirección Raft -> URL de la API
+	users       map[string]string             // username -> bcrypt hash
+	peerHTTP    map[raft.ServerAddress]string // Raft address -> API URL
 	started     time.Time
 
-	client      *http.Client // copias de bloques entre DataNodes
-	quickClient *http.Client // consultas cortas: un nodo colgado no frena al líder
+	client      *http.Client // block copies between DataNodes
+	quickClient *http.Client // short requests: a hung node does not stall the leader
 }
 
 func newServer(cfg Config) *Server {
@@ -59,8 +59,8 @@ func newServer(cfg Config) *Server {
 	}
 }
 
-// state devuelve una copia del estado confirmado. Los handlers modifican la
-// copia y la publican con save; el original solo cambia cuando Raft la aplica.
+// state returns a copy of the committed state. Handlers modify the copy and
+// publish it with save; the original only changes when Raft applies it.
 func (s *Server) state() *State {
 	s.fsm.mu.RLock()
 	defer s.fsm.mu.RUnlock()
@@ -70,8 +70,8 @@ func (s *Server) state() *State {
 	return &v
 }
 
-// save replica el estado nuevo por Raft. Retorna cuando una mayoría de
-// ControlNodes lo guardó en disco y la máquina de estados lo aceptó.
+// save replicates the new state through Raft. It returns once a majority of
+// ControlNodes has stored it on disk and the state machine has accepted it.
 func (s *Server) save(v *State) error {
 	v.Revision++
 	b, e := json.Marshal(v)
@@ -93,7 +93,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("POST /auth/login", s.login)
 
-	// Cliente: requieren token de sesión y que este nodo sea el líder.
+	// Client routes: require a session token and that this node is the leader.
 	client := map[string]http.HandlerFunc{
 		"GET /fs/ls":                s.fsLS,
 		"POST /fs/mkdir":            s.fsMkdir,
@@ -116,7 +116,7 @@ func (s *Server) routes() http.Handler {
 		mux.HandleFunc(route, s.withAuth(fn))
 	}
 
-	// DataNodes: requieren la clave del clúster.
+	// DataNode routes: require the cluster key.
 	cluster := map[string]http.HandlerFunc{
 		"POST /cluster/register":    s.clusterRegister,
 		"POST /cluster/heartbeat":   s.clusterHeartbeat,
@@ -141,21 +141,21 @@ func (s *Server) aliveNodes() []*NodeInfo {
 
 func (s *Server) isAlive(n *NodeInfo) bool { return time.Since(n.LastSeen) <= s.cfg.HeartbeatTimeout() }
 
-// leader comprueba que este nodo es el líder, que todavía tiene mayoría y que
-// ya aplicó todo lo confirmado. Si no, responde 503 con la URL del líder para
-// que el cliente lo vuelva a intentar allá.
+// leader checks that this node is the leader, still has a majority and has
+// applied everything committed. Otherwise it answers 503 with the leader's URL
+// so the client retries there.
 func (s *Server) leader(w http.ResponseWriter) bool {
 	if s.raft == nil || s.raft.State() != raft.Leader {
 		addr, _ := s.raft.LeaderWithID()
-		common.JSON(w, 503, map[string]any{"error": "este ControlNode no es el líder", "leader": s.peerHTTP[addr]})
+		common.JSON(w, 503, map[string]any{"error": "this ControlNode is not the leader", "leader": s.peerHTTP[addr]})
 		return false
 	}
 	if e := s.raft.VerifyLeader().Error(); e != nil {
-		fail(w, 503, "sin mayoría de ControlNodes")
+		fail(w, 503, "no ControlNode majority")
 		return false
 	}
 	if e := s.raft.Barrier(3 * time.Second).Error(); e != nil {
-		fail(w, 503, "metadatos no disponibles")
+		fail(w, 503, "metadata unavailable")
 		return false
 	}
 	return true
@@ -163,7 +163,7 @@ func (s *Server) leader(w http.ResponseWriter) bool {
 
 func (s *Server) persist(w http.ResponseWriter, v *State) bool {
 	if e := s.save(v); e != nil {
-		fail(w, 503, "no se pudo confirmar la operación; reintentar")
+		fail(w, 503, "could not commit the operation; retry")
 		return false
 	}
 	return true

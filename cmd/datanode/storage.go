@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// blockFormatPrefix identifica la versión del formato cifrado en disco.
+// blockFormatPrefix identifies the version of the on-disk encrypted format.
 var blockFormatPrefix = []byte("DFSHA1\x00")
-var errCapacity = errors.New("capacidad insuficiente")
+var errCapacity = errors.New("insufficient capacity")
 
 func validID(id string) bool {
 	if len(id) != sha256.Size*2 {
@@ -36,12 +36,11 @@ func hashID(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// store guarda un bloque cifrado. El candado solo se toma para decidir y
-// reservar el espacio, y al final para publicar el archivo. Cifrar, escribir
-// y sincronizar 64 MiB a disco ocurre fuera de él, así que el heartbeat y
-// otras escrituras no esperan. El bloque se escribe a un temporal y se
-// renombra al final: nunca queda visible a medias y las lecturas no
-// necesitan el candado.
+// store saves an encrypted block. The lock is only held to decide and reserve
+// the space, and at the end to publish the file. Encrypting, writing and
+// syncing 64 MiB to disk happens outside it, so heartbeats and other writes do
+// not wait. The block is written to a temporary file and renamed at the end:
+// it is never visible half-written and reads do not need the lock.
 func (n *Node) store(id string, plain []byte) (bool, error) {
 	p := filepath.Join(n.StorageDir, id)
 	size := int64(len(plain))
@@ -50,11 +49,11 @@ func (n *Node) store(id string, plain []byte) (bool, error) {
 	if existing, err := n.readBlock(id); err == nil {
 		n.storageMu.Unlock()
 		if !bytes.Equal(existing, plain) {
-			return false, errors.New("conflicto con bloque inmutable")
+			return false, errors.New("conflicts with an immutable block")
 		}
 		return false, nil
 	} else if !os.IsNotExist(err) {
-		log.Printf("reparando copia corrupta %s: %v", id, err)
+		log.Printf("repairing corrupt copy %s: %v", id, err)
 	}
 	_, used := n.scanBlockInventory()
 	if size > n.Capacity-used-n.reservedWriteBytes {
@@ -98,8 +97,8 @@ func (n *Node) store(id string, plain []byte) (bool, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	if _, err := os.Stat(p); err == nil {
-		// Otra subida del mismo bloque terminó primero: si su copia es válida
-		// no hay nada que hacer. Si está corrupta, se reemplaza.
+		// Another upload of the same block finished first: if its copy is valid
+		// there is nothing to do. If it is corrupt, it is replaced.
 		if _, err := n.readBlock(id); err == nil {
 			return false, nil
 		}
@@ -110,13 +109,13 @@ func (n *Node) store(id string, plain []byte) (bool, error) {
 	if err := os.Rename(tmpName, p); err != nil {
 		return false, err
 	}
-	// El bloque se verificó contra su SHA-256 al recibirlo: queda marcado como
-	// verificado para que el inventario no lo vuelva a descifrar.
+	// The block was checked against its SHA-256 on arrival: it is marked as
+	// verified so the inventory does not decrypt it again.
 	if info, err := os.Stat(p); err == nil {
 		n.remember(id, verifiedFile{diskSize: info.Size(), modTime: info.ModTime(), size: size})
 	}
-	// fsync de directorio en Unix. Windows lo rechaza; el archivo ya se
-	// sincronizó antes de publicar en ambas plataformas.
+	// Directory fsync on Unix. Windows rejects it; the file itself was already
+	// synced before publishing on both platforms.
 	if dir, err := os.Open(n.StorageDir); err == nil {
 		_ = dir.Sync()
 		_ = dir.Close()
@@ -126,7 +125,7 @@ func (n *Node) store(id string, plain []byte) (bool, error) {
 
 func (n *Node) gcm() (cipher.AEAD, error) {
 	if len(n.Config.EncryptionKey) != 32 {
-		return nil, errors.New("clave AES-256 no válida")
+		return nil, errors.New("invalid AES-256 key")
 	}
 	block, err := aes.NewCipher(n.Config.EncryptionKey)
 	if err != nil {
@@ -148,8 +147,8 @@ func (n *Node) encrypt(id string, plain []byte) ([]byte, error) {
 	return gcm.Seal(sealed, nonce, plain, []byte(id)), nil
 }
 
-// readBlock lee, descifra y verifica un bloque. Un bloque publicado no cambia
-// nunca, así que se puede leer sin el mutex.
+// readBlock reads, decrypts and verifies a block. A published block never
+// changes, so it can be read without the mutex.
 func (n *Node) readBlock(id string) ([]byte, error) {
 	f, err := os.Open(filepath.Join(n.StorageDir, id))
 	if err != nil {
@@ -167,45 +166,45 @@ func (n *Node) readBlock(id string) ([]byte, error) {
 	}
 	start := len(blockFormatPrefix)
 	if int64(len(sealed)) > maxSealed || len(sealed) < start+gcm.NonceSize()+gcm.Overhead() || !bytes.Equal(sealed[:start], blockFormatPrefix) {
-		return nil, errors.New("formato de bloque cifrado no válido")
+		return nil, errors.New("invalid encrypted block format")
 	}
 	nonce := sealed[start : start+gcm.NonceSize()]
 	plain, err := gcm.Open(nil, nonce, sealed[start+gcm.NonceSize():], []byte(id))
 	if err != nil {
-		return nil, errors.New("autenticación AES-GCM falló")
+		return nil, errors.New("AES-GCM authentication failed")
 	}
 	if hashID(plain) != id {
-		return nil, errors.New("integridad SHA-256 falló")
+		return nil, errors.New("SHA-256 integrity check failed")
 	}
 	return plain, nil
 }
 
-// localInventory no toma el candado de almacenamiento: lo usa el heartbeat,
-// que no debe atrasarse mientras se guardan bloques. Leer el directorio es
-// seguro porque los bloques se publican con un rename atómico.
+// localInventory does not take the storage lock: the heartbeat uses it and
+// must not fall behind while blocks are being stored. Reading the directory is
+// safe because blocks are published with an atomic rename.
 func (n *Node) localInventory() ([]blockInfo, int64) {
 	return n.scanBlockInventory()
 }
 
-// verifiedFile recuerda que un archivo de bloque ya se descifró y verificó,
-// y cómo era en disco en ese momento.
+// verifiedFile remembers that a block file was already decrypted and
+// verified, and what it looked like on disk at that moment.
 type verifiedFile struct {
 	diskSize int64
 	modTime  time.Time
-	size     int64 // bytes del bloque sin cifrar
+	size     int64 // plaintext block size in bytes
 }
 
-// scanBlockInventory lista los bloques válidos y los bytes que ocupan. Cada
-// bloque se verifica completo una sola vez; mientras su archivo no cambie de
-// tamaño ni de fecha se reutiliza ese resultado. Así el heartbeat, que pide el
-// inventario cada pocos segundos, no vuelve a descifrar todo el disco, y una
-// copia alterada en disco se vuelve a verificar y se excluye.
+// scanBlockInventory lists the valid blocks and the bytes they use. Each
+// block is fully verified once; while its file keeps the same size and
+// modification time, that result is reused. This way the heartbeat, which asks
+// for the inventory every few seconds, does not decrypt the whole disk again,
+// and a copy tampered with on disk is verified again and excluded.
 func (n *Node) scanBlockInventory() ([]blockInfo, int64) {
 	blocks := []blockInfo{}
 	var used int64
 	entries, err := os.ReadDir(n.StorageDir)
 	if err != nil {
-		log.Printf("leer inventario %s: %v", n.ID, err)
+		log.Printf("read inventory %s: %v", n.ID, err)
 		return blocks, used
 	}
 	present := map[string]bool{}
@@ -223,7 +222,7 @@ func (n *Node) scanBlockInventory() ([]blockInfo, int64) {
 		if !ok {
 			plain, err := n.readBlock(id)
 			if err != nil {
-				log.Printf("excluyendo bloque corrupto %s: %v", id, err)
+				log.Printf("excluding corrupt block %s: %v", id, err)
 				n.forgetVerified(id)
 				continue
 			}
@@ -243,8 +242,8 @@ func (n *Node) scanBlockInventory() ([]blockInfo, int64) {
 	return blocks, used
 }
 
-// cached devuelve la verificación guardada de un bloque si su archivo no
-// cambió de tamaño ni de fecha desde entonces.
+// cached returns a block's stored verification if its file has not changed
+// size or modification time since then.
 func (n *Node) cached(id string, info os.FileInfo) (verifiedFile, bool) {
 	n.cacheMu.Lock()
 	defer n.cacheMu.Unlock()
@@ -261,8 +260,9 @@ func (n *Node) remember(id string, v verifiedFile) {
 	n.verified[id] = v
 }
 
-// verifiedSize responde, sin descifrar, si el bloque está verificado y no ha
-// cambiado en disco. Lo usa HEAD, que el líder consulta al confirmar subidas.
+// verifiedSize reports, without decrypting, whether the block is verified and
+// unchanged on disk. HEAD uses it, and the leader calls HEAD when committing
+// uploads.
 func (n *Node) verifiedSize(id string) (int64, bool) {
 	info, err := os.Stat(filepath.Join(n.StorageDir, id))
 	if err != nil {
@@ -272,8 +272,8 @@ func (n *Node) verifiedSize(id string) (int64, bool) {
 	return c.size, ok
 }
 
-// forgetVerified obliga a verificar de nuevo un bloque, por ejemplo después
-// de que una lectura lo encontró corrupto.
+// forgetVerified forces a block to be verified again, for example after a
+// read found it corrupt.
 func (n *Node) forgetVerified(id string) {
 	n.cacheMu.Lock()
 	delete(n.verified, id)

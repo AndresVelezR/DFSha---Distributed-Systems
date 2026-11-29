@@ -12,17 +12,17 @@ import (
 	"github.com/hashicorp/raft"
 )
 
-// Mantenimiento: cada MAINTENANCE_MS el líder revisa el clúster en este orden.
-//  1. Vence reservas de subida y handles abandonados.
-//  2. Pide a cada DataNode vivo su inventario real de bloques.
-//  3. Repara: si un bloque tiene menos copias que las deseadas, copia uno
-//     entre DataNodes. Si tiene de más, retira las sobrantes.
-//  4. Rebalancea: si la ocupación entre el nodo más lleno y el más vacío
-//     difiere más que REBALANCE_THRESHOLD_PERCENT, mueve un bloque.
-//  5. Publica el mapa nuevo por Raft y solo después borra copias retiradas
-//     y bloques huérfanos que ya cumplieron GC_GRACE_SECONDS.
+// Maintenance: every MAINTENANCE_MS the leader checks the cluster in this order.
+//  1. Expires abandoned upload reservations and handles.
+//  2. Asks every live DataNode for its actual block inventory.
+//  3. Repairs: if a block has fewer copies than desired, copies it between
+//     DataNodes. If it has too many, retires the surplus.
+//  4. Rebalances: if usage between the fullest and the emptiest node differs
+//     by more than REBALANCE_THRESHOLD_PERCENT, moves one block.
+//  5. Publishes the new map through Raft and only then deletes retired copies
+//     and orphan blocks that have exceeded GC_GRACE_SECONDS.
 //
-// Cada pasada mueve como máximo un bloque, para acotar el tráfico de fondo.
+// Each pass moves at most one block to bound background traffic.
 
 func (s *Server) maintenanceLoop() {
 	tick := time.NewTicker(s.cfg.MaintenanceInterval)
@@ -50,12 +50,12 @@ func (s *Server) maintain() {
 	}
 	if changed {
 		if e := s.save(v); e != nil {
-			log.Printf("mantenimiento: no se pudo publicar el mapa: %v", e)
+			log.Printf("maintenance: could not publish the map: %v", e)
 			return
 		}
 	}
-	// Mientras haya una subida en curso no se conocen todavía sus bloques,
-	// así que no se borra nada: podría parecer basura un bloque recién subido.
+	// While an upload is in progress its blocks are not known yet, so nothing
+	// is deleted: a freshly uploaded block could look like garbage.
 	if uploading {
 		return
 	}
@@ -64,8 +64,8 @@ func (s *Server) maintain() {
 	s.collectOrphans(refs, nodes)
 }
 
-// expireLeases borra reservas y handles vencidos. Devuelve si cambió el
-// estado y si queda alguna subida en curso.
+// expireLeases removes expired reservations and handles. It reports whether
+// the state changed and whether any upload is still in progress.
 func expireLeases(v *State, now time.Time) (changed, uploading bool) {
 	for id, up := range v.Uploads {
 		if now.After(up.ExpiresAt) {
@@ -84,8 +84,8 @@ func expireLeases(v *State, now time.Time) (changed, uploading bool) {
 	return changed, uploading
 }
 
-// refreshInventories consulta el inventario de los DataNodes vivos y devuelve
-// los que respondieron. Solo sobre ellos se toman decisiones de copia.
+// refreshInventories fetches the inventory of the live DataNodes and returns
+// those that answered. Copy decisions are made only over them.
 func (s *Server) refreshInventories() []*NodeInfo {
 	verified := []*NodeInfo{}
 	for _, alive := range s.aliveNodes() {
@@ -126,8 +126,8 @@ func (s *Server) inventory(n *NodeInfo) bool {
 	return true
 }
 
-// referencedBlocks son los bloques que alguien puede necesitar: los de los
-// archivos publicados y los de versiones que un handle abierto todavía lee.
+// referencedBlocks are the blocks someone may still need: those of published
+// files and those of versions an open handle is still reading.
 func referencedBlocks(v *State) map[string]StoredBlock {
 	refs := map[string]StoredBlock{}
 	eachBlock(v, func(b *StoredBlock) { refs[b.BlockID] = *b })
@@ -149,14 +149,14 @@ func eachBlock(v *State, fn func(*StoredBlock)) {
 	}
 }
 
-// repairReplicas compara, bloque por bloque, cuántas copias válidas hay con
-// cuántas se desean. Repone una copia faltante o retira las sobrantes, y deja
-// en los metadatos dónde está realmente cada bloque.
+// repairReplicas compares, block by block, how many valid copies exist with
+// how many are desired. It restores a missing copy or retires the surplus, and
+// records in the metadata where each block actually lives.
 func (s *Server) repairReplicas(v *State, nodes []*NodeInfo, desired int, uploading bool) (changed, moved bool) {
 	now := time.Now()
 	for id, b := range referencedBlocks(v) {
 		holders, retired := s.holdersOf(id, b.Size, nodes)
-		// Una copia retirada que todavía existe vuelve a contar si hace falta.
+		// A retired copy that still exists counts again if it is needed.
 		for _, n := range retired {
 			if len(holders) >= desired {
 				break
@@ -179,7 +179,7 @@ func (s *Server) repairReplicas(v *State, nodes []*NodeInfo, desired int, upload
 			if dst := s.repairTarget(id, b.Size, nodes); dst != nil && s.copyBlock(holders[0], dst, b) {
 				holders = append(holders, dst)
 				moved = true
-				log.Printf("reparación bloque=%s destino=%s", id, dst.NodeID)
+				log.Printf("repair block=%s target=%s", id, dst.NodeID)
 			}
 		}
 		ids := make([]string, 0, len(holders))
@@ -196,8 +196,8 @@ func (s *Server) repairReplicas(v *State, nodes []*NodeInfo, desired int, upload
 	return changed, moved
 }
 
-// holdersOf devuelve los nodos que tienen el bloque con el tamaño correcto,
-// separando las copias activas de las que están retiradas esperando borrado.
+// holdersOf returns the nodes holding the block with the correct size,
+// separating active copies from retired ones waiting for deletion.
 func (s *Server) holdersOf(id string, size int64, nodes []*NodeInfo) (active, retired []*NodeInfo) {
 	for _, n := range nodes {
 		if z, ok := n.Blocks[id]; ok && z == size {
@@ -211,8 +211,8 @@ func (s *Server) holdersOf(id string, size int64, nodes []*NodeInfo) (active, re
 	return active, retired
 }
 
-// repairTarget elige el nodo menos ocupado que no tiene el bloque y que lo
-// puede recibir sin pasar el umbral de ocupación.
+// repairTarget picks the least used node that does not hold the block and can
+// receive it without crossing the usage threshold.
 func (s *Server) repairTarget(id string, size int64, nodes []*NodeInfo) *NodeInfo {
 	candidates := append([]*NodeInfo(nil), nodes...)
 	sortByOccupancy(candidates, func(n *NodeInfo) int64 { return n.Used })
@@ -224,9 +224,9 @@ func (s *Server) repairTarget(id string, size int64, nodes []*NodeInfo) *NodeInf
 	return nil
 }
 
-// rebalanceOne mueve un bloque del nodo más ocupado al menos ocupado si la
-// diferencia supera el umbral. Primero copia y verifica; la copia vieja queda
-// retirada y se borra después, nunca antes de publicar el mapa nuevo.
+// rebalanceOne moves one block from the fullest node to the emptiest if the
+// difference exceeds the threshold. It copies and verifies first; the old copy
+// is retired and deleted later, never before the new map is published.
 func (s *Server) rebalanceOne(v *State, nodes []*NodeInfo, desired int) bool {
 	if len(nodes) < 2 {
 		return false
@@ -261,14 +261,14 @@ func (s *Server) rebalanceOne(v *State, nodes []*NodeInfo, desired int) bool {
 			}
 		})
 		s.retire(hi.NodeID, id, time.Now())
-		log.Printf("rebalanceo bloque=%s origen=%s destino=%s", id, hi.NodeID, lo.NodeID)
+		log.Printf("rebalance block=%s source=%s target=%s", id, hi.NodeID, lo.NodeID)
 		return true
 	}
 	return false
 }
 
-// deleteRetired borra las copias retiradas cuyo plazo de gracia ya pasó, solo
-// si el bloque sigue teniendo suficientes copias válidas en otros nodos.
+// deleteRetired deletes retired copies whose grace period has passed, only if
+// the block still has enough valid copies on other nodes.
 func (s *Server) deleteRetired(refs map[string]StoredBlock, nodes []*NodeInfo, desired int) {
 	now := time.Now()
 	for k, d := range s.retired {
@@ -299,11 +299,11 @@ func (s *Server) deleteRetired(refs map[string]StoredBlock, nodes []*NodeInfo, d
 	}
 }
 
-// collectOrphans borra bloques que ningún archivo referencia: los de archivos
-// eliminados o subidas abortadas. Espera GC_GRACE_SECONDS desde que el líder
-// los ve huérfanos (la cuenta vive en su memoria, así que un líder nuevo
-// empieza de cero) y desde que arrancó el proceso, para no borrar algo que un
-// cliente todavía puede estar usando con un permiso ya emitido.
+// collectOrphans deletes blocks no file references: those of deleted files or
+// aborted uploads. It waits GC_GRACE_SECONDS since the leader first saw them as
+// orphans (tracked in memory, so a new leader starts from zero) and since the
+// process started, so it never deletes something a client may still be using
+// with an already issued permission.
 func (s *Server) collectOrphans(refs map[string]StoredBlock, nodes []*NodeInfo) {
 	now := time.Now()
 	for _, n := range nodes {
@@ -331,8 +331,8 @@ func (s *Server) collectOrphans(refs map[string]StoredBlock, nodes []*NodeInfo) 
 	}
 }
 
-// copyBlock le ordena al DataNode src que copie el bloque a dst, y confirma
-// con dst que la copia quedó íntegra antes de contarla.
+// copyBlock tells DataNode src to copy the block to dst, and confirms with dst
+// that the copy is intact before counting it.
 func (s *Server) copyBlock(src, dst *NodeInfo, b StoredBlock) bool {
 	resp, e := s.sendClusterRequest(s.client, "POST", src.URL+"/blocks/"+b.BlockID+"/replicate", map[string]any{"target": Target{Node: dst.NodeID, URL: dst.URL}}, nil)
 	if e != nil {
@@ -363,7 +363,7 @@ func (s *Server) deleteBlock(n *NodeInfo, id string) bool {
 	return true
 }
 
-// sendClusterRequest hace una petición entre nodos autenticada con la clave del clúster.
+// sendClusterRequest sends a node-to-node request authenticated with the cluster key.
 func (s *Server) sendClusterRequest(client *http.Client, method, url string, body any, headers map[string]string) (*http.Response, error) {
 	var b bytes.Buffer
 	if body != nil {
@@ -385,10 +385,10 @@ func (s *Server) retire(node, block string, now time.Time) {
 	s.retired[node+":"+block] = retiredReplica{Node: node, Block: block, At: now.Add(s.cfg.GCGrace)}
 }
 
-// balanceUsed es la ocupación que cuenta para rebalancear: descuenta las
-// copias retiradas, que todavía ocupan disco pero ya no son ubicaciones
-// activas. Sin esto, el nodo de origen seguiría pareciendo lleno y el
-// rebalanceo movería bloques de ida y vuelta.
+// balanceUsed is the usage that counts for rebalancing: it excludes retired
+// copies, which still use disk but are no longer active locations. Without
+// this, the source node would still look full and rebalancing would move
+// blocks back and forth.
 func (s *Server) balanceUsed(n *NodeInfo) int64 {
 	used := n.Used
 	for _, retired := range s.retired {

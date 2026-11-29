@@ -18,37 +18,37 @@ import (
 	bolt "github.com/hashicorp/raft-boltdb/v2"
 )
 
-// metadataFSM es la máquina de estados que replica Raft. Ningún handler
-// cambia el estado directamente: propone un estado nuevo con save y solo se
-// aplica aquí cuando una mayoría de ControlNodes lo guardó en su registro.
+// metadataFSM is the state machine replicated by Raft. No handler changes
+// the state directly: it proposes a new state with save, and the state is only
+// applied here once a majority of ControlNodes has stored it in their log.
 type metadataFSM struct {
 	mu    sync.RWMutex
 	state *State
 }
 
-// Apply recibe cada entrada confirmada del registro, en el mismo orden en los
-// tres ControlNodes. Cada entrada es el estado completo con un número de
-// revisión: solo se acepta la revisión siguiente a la actual, así que un
-// estado viejo nunca puede pisar uno más nuevo.
+// Apply receives every committed log entry, in the same order on all three
+// ControlNodes. Each entry is the full state with a revision number: only the
+// revision right after the current one is accepted, so an old state can never
+// overwrite a newer one.
 func (f *metadataFSM) Apply(l *raft.Log) any {
 	var s State
 	if e := json.Unmarshal(l.Data, &s); e != nil {
 		return e
 	}
 	if s.Files == nil || s.Dirs == nil || s.Uploads == nil || s.Handles == nil || s.Completed == nil {
-		return fmt.Errorf("estado inválido")
+		return fmt.Errorf("invalid state")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if s.Revision != f.state.Revision+1 {
-		return fmt.Errorf("revisión obsoleta: recibido %d, esperado %d", s.Revision, f.state.Revision+1)
+		return fmt.Errorf("stale revision: got %d, expected %d", s.Revision, f.state.Revision+1)
 	}
 	f.state = &s
 	return nil
 }
 
-// Snapshot y Restore permiten a Raft compactar su registro: guarda una foto
-// del estado y descarta las entradas anteriores.
+// Snapshot and Restore let Raft compact its log: it stores a snapshot of
+// the state and discards the earlier entries.
 type snapshot struct{ data []byte }
 
 func (f *metadataFSM) Snapshot() (raft.FSMSnapshot, error) {
@@ -77,8 +77,8 @@ func (f *metadataFSM) Restore(r io.ReadCloser) error {
 	return nil
 }
 
-// Raft viaja por TCP en RAFT_ADDR, con TLS mutuo: cada ControlNode presenta
-// el certificado del clúster y exige el del otro.
+// Raft runs over TCP on RAFT_ADDR with mutual TLS: each ControlNode presents
+// the cluster certificate and requires the peer's.
 type advertisedAddress string
 
 func (a advertisedAddress) Network() string { return "tcp" }
@@ -98,9 +98,9 @@ func (s *streamLayer) Dial(addr raft.ServerAddress, timeout time.Duration) (net.
 }
 func (s *streamLayer) Addr() net.Addr { return s.advertise }
 
-// startRaft abre el registro persistente (BoltDB) y los snapshots en
-// METADATA_DIR y se une a los otros dos ControlNodes de CN_PEERS. La primera
-// vez que arranca un clúster vacío, lo inicializa con esos tres votantes.
+// startRaft opens the persistent log (BoltDB) and the snapshots in
+// METADATA_DIR and joins the other two ControlNodes listed in CN_PEERS. The
+// first time an empty cluster starts, it bootstraps it with those three voters.
 func (s *Server) startRaft() error {
 	if e := os.MkdirAll(s.cfg.DataDir, 0700); e != nil {
 		return e
@@ -155,22 +155,22 @@ func (s *Server) startRaft() error {
 	for _, entry := range strings.Split(s.cfg.Peers, ",") {
 		p := strings.Split(entry, "@")
 		if len(p) != 3 {
-			return fmt.Errorf("CN_PEERS formato id@host:raftport@https://host:apiport")
+			return fmt.Errorf("CN_PEERS format: id@host:raftport@https://host:apiport")
 		}
 		if p[0] == s.cfg.NodeID {
 			own = true
 			if p[1] != s.cfg.RaftAdvertise {
-				return fmt.Errorf("RAFT_ADVERTISE debe coincidir con CN_PEERS")
+				return fmt.Errorf("RAFT_ADVERTISE must match CN_PEERS")
 			}
 		}
 		configuration.Servers = append(configuration.Servers, raft.Server{ID: raft.ServerID(p[0]), Address: raft.ServerAddress(p[1]), Suffrage: raft.Voter})
 		s.peerHTTP[raft.ServerAddress(p[1])] = p[2]
 	}
 	if !own {
-		return fmt.Errorf("NODE_ID ausente en CN_PEERS")
+		return fmt.Errorf("NODE_ID not found in CN_PEERS")
 	}
 	if len(configuration.Servers) != 3 {
-		return fmt.Errorf("se requieren 3 ControlNodes en CN_PEERS")
+		return fmt.Errorf("CN_PEERS must list 3 ControlNodes")
 	}
 	if !existing {
 		if e = s.raft.BootstrapCluster(configuration).Error(); e != nil {

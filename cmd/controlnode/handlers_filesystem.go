@@ -21,7 +21,7 @@ func validPath(p string) bool {
 }
 func remote(w http.ResponseWriter, p string) (string, bool) {
 	if !validPath(p) {
-		fail(w, 400, "ruta inválida")
+		fail(w, 400, "invalid path")
 		return "", false
 	}
 	return cleanRemote(p), true
@@ -49,7 +49,7 @@ func (s *Server) fsLS(w http.ResponseWriter, r *http.Request) {
 	u := owner(r)
 	v := s.state()
 	if !v.Dirs[key(u, p)] {
-		fail(w, 404, "directorio no existe")
+		fail(w, 404, "directory not found")
 		return
 	}
 	entries := []map[string]any{}
@@ -83,15 +83,15 @@ func (s *Server) fsMkdir(w http.ResponseWriter, r *http.Request) {
 	u := owner(r)
 	v := s.state()
 	if v.Dirs[key(u, p)] || v.Files[key(u, p)] != nil {
-		fail(w, 409, "ruta ya existe")
+		fail(w, 409, "path already exists")
 		return
 	}
 	if !v.Dirs[key(u, path.Dir(p))] {
-		fail(w, 404, "padre no existe")
+		fail(w, 404, "parent directory not found")
 		return
 	}
 	if reserved(v, u, p, "") {
-		fail(w, 409, "ruta reservada")
+		fail(w, 409, "path is reserved")
 		return
 	}
 	v.Dirs[key(u, p)] = true
@@ -121,35 +121,35 @@ func (s *Server) fsRmdir(w http.ResponseWriter, r *http.Request) {
 	u := owner(r)
 	v := s.state()
 	if p == "/" {
-		fail(w, 409, "raíz protegida")
+		fail(w, 409, "root directory is protected")
 		return
 	}
 	if !v.Dirs[key(u, p)] {
-		fail(w, 404, "directorio no existe")
+		fail(w, 404, "directory not found")
 		return
 	}
 	prefix := key(u, p) + "/"
 	for k := range v.Dirs {
 		if strings.HasPrefix(k, prefix) {
-			fail(w, 409, "directorio no vacío")
+			fail(w, 409, "directory not empty")
 			return
 		}
 	}
 	for k := range v.Files {
 		if strings.HasPrefix(k, prefix) {
-			fail(w, 409, "directorio no vacío")
+			fail(w, 409, "directory not empty")
 			return
 		}
 	}
 	for _, up := range v.Uploads {
 		if up.Owner == u && strings.HasPrefix(up.Path, p+"/") && time.Now().Before(up.ExpiresAt) {
-			fail(w, 409, "subida activa")
+			fail(w, 409, "upload in progress")
 			return
 		}
 	}
 	for _, h := range v.Handles {
 		if h.Owner == u && strings.HasPrefix(h.Path, p+"/") && time.Now().Before(h.ExpiresAt) {
-			fail(w, 409, "acceso activo")
+			fail(w, 409, "file is open")
 			return
 		}
 	}
@@ -166,11 +166,11 @@ func (s *Server) fsRM(w http.ResponseWriter, r *http.Request) {
 	u := owner(r)
 	v := s.state()
 	if v.Files[key(u, p)] == nil {
-		fail(w, 404, "archivo no existe")
+		fail(w, 404, "file not found")
 		return
 	}
 	if reserved(v, u, p, "") {
-		fail(w, 409, "escritor activo")
+		fail(w, 409, "file has an active writer")
 		return
 	}
 	delete(v.Files, key(u, p))
@@ -194,31 +194,31 @@ func (s *Server) fsMV(w http.ResponseWriter, r *http.Request) {
 	u := owner(r)
 	v := s.state()
 	if src == "/" || dst == "/" || strings.HasPrefix(dst, src+"/") {
-		fail(w, 409, "movimiento inválido")
+		fail(w, 409, "invalid move")
 		return
 	}
 	if v.Files[key(u, dst)] != nil || v.Dirs[key(u, dst)] {
-		fail(w, 409, "destino existe")
+		fail(w, 409, "destination already exists")
 		return
 	}
 	if !v.Dirs[key(u, path.Dir(dst))] {
-		fail(w, 404, "padre destino no existe")
+		fail(w, 404, "destination parent not found")
 		return
 	}
 	isDir := v.Dirs[key(u, src)]
 	if !isDir && v.Files[key(u, src)] == nil {
-		fail(w, 404, "origen no existe")
+		fail(w, 404, "source not found")
 		return
 	}
 	for _, up := range v.Uploads {
 		if up.Owner == u && time.Now().Before(up.ExpiresAt) && (up.Path == src || strings.HasPrefix(up.Path, src+"/") || up.Path == dst) {
-			fail(w, 409, "subida activa")
+			fail(w, 409, "upload in progress")
 			return
 		}
 	}
 	for _, h := range v.Handles {
 		if h.Owner == u && h.Mode == "w" && time.Now().Before(h.ExpiresAt) && (h.Path == src || strings.HasPrefix(h.Path, src+"/") || h.Path == dst) {
-			fail(w, 409, "escritor activo")
+			fail(w, 409, "file has an active writer")
 			return
 		}
 	}
@@ -262,7 +262,7 @@ func (s *Server) fsStat(w http.ResponseWriter, r *http.Request) {
 	}
 	f := v.Files[key(u, p)]
 	if f == nil {
-		fail(w, 404, "archivo no existe")
+		fail(w, 404, "file not found")
 		return
 	}
 	b, _ := toMap(f)
@@ -296,7 +296,7 @@ func (s *Server) doOpen(w http.ResponseWriter, r *http.Request, lock bool) {
 		q.Mode = "r"
 	}
 	if q.Mode != "r" && q.Mode != "w" {
-		fail(w, 400, "mode r o w")
+		fail(w, 400, "mode must be r or w")
 		return
 	}
 	p, ok := remote(w, q.Path)
@@ -306,20 +306,20 @@ func (s *Server) doOpen(w http.ResponseWriter, r *http.Request, lock bool) {
 	u := owner(r)
 	v := s.state()
 	if v.Dirs[key(u, p)] {
-		fail(w, 409, "es un directorio")
+		fail(w, 409, "path is a directory")
 		return
 	}
 	f := v.Files[key(u, p)]
 	if q.Mode == "r" && f == nil {
-		fail(w, 404, "archivo no existe")
+		fail(w, 404, "file not found")
 		return
 	}
 	if !v.Dirs[key(u, path.Dir(p))] {
-		fail(w, 404, "padre no existe")
+		fail(w, 404, "parent directory not found")
 		return
 	}
 	if q.Mode == "w" && reserved(v, u, p, "") {
-		fail(w, 409, "reserva activa")
+		fail(w, 409, "active reservation")
 		return
 	}
 	h := &Handle{ID: newRandomID(), Owner: u, Path: p, Mode: q.Mode, ExpiresAt: time.Now().Add(s.cfg.WriteLeaseTTL), File: f}
@@ -340,12 +340,12 @@ func (s *Server) closeFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.Owner != owner(r) {
-		fail(w, 403, "handle de otro usuario")
+		fail(w, 403, "handle belongs to another user")
 		return
 	}
 	for _, up := range v.Uploads {
 		if up.Handle == q.Handle && time.Now().Before(up.ExpiresAt) {
-			fail(w, 409, "subida todavía activa")
+			fail(w, 409, "upload still in progress")
 			return
 		}
 	}
@@ -357,10 +357,10 @@ func (s *Server) closeFile(w http.ResponseWriter, r *http.Request) {
 func handleFor(v *State, u, id, p, mode string) (*Handle, error) {
 	h := v.Handles[id]
 	if h == nil || h.Owner != u || h.Path != p || time.Now().After(h.ExpiresAt) {
-		return nil, fmt.Errorf("handle inválido o vencido")
+		return nil, fmt.Errorf("invalid or expired handle")
 	}
 	if mode == "w" && h.Mode != "w" {
-		return nil, fmt.Errorf("handle no permite escribir")
+		return nil, fmt.Errorf("handle is read-only")
 	}
 	return h, nil
 }
@@ -373,7 +373,7 @@ func (s *Server) renewHandle(w http.ResponseWriter, r *http.Request) {
 	v := s.state()
 	h := v.Handles[q.Handle]
 	if h == nil || h.Owner != owner(r) || time.Now().After(h.ExpiresAt) {
-		fail(w, 410, "handle inválido o vencido")
+		fail(w, 410, "invalid or expired handle")
 		return
 	}
 	h.ExpiresAt = time.Now().Add(s.cfg.WriteLeaseTTL)

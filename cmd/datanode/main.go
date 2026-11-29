@@ -1,4 +1,4 @@
-// DataNode DFSha: almacenamiento de bloques autenticados e inmutables.
+// DFSha DataNode: storage for authenticated, immutable blocks.
 package main
 
 import (
@@ -25,11 +25,11 @@ type Node struct {
 	Config      common.Config
 	Client      *http.Client
 
-	storageMu          sync.Mutex              // protege la decisión de escribir, la publicación y los borrados
-	reservedWriteBytes int64                   // bytes reservados por escrituras en curso, bajo storageMu
-	cacheMu            sync.Mutex              // protege verified; nunca se toma durante un descifrado
-	verified           map[string]verifiedFile // bloques ya verificados, ver scanBlockInventory
-	ownersMu           sync.Mutex              // protege el registro de autoría, ver ownership.go
+	storageMu          sync.Mutex              // guards the write decision, publishing and deletes
+	reservedWriteBytes int64                   // bytes reserved by in-flight writes, under storageMu
+	cacheMu            sync.Mutex              // guards verified; never held while decrypting
+	verified           map[string]verifiedFile // already verified blocks, see scanBlockInventory
+	ownersMu           sync.Mutex              // guards the ownership records, see ownership.go
 }
 
 type blockInfo struct {
@@ -55,16 +55,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Temporales de procesos anteriores nunca se anuncian como bloques.
+	// Temporary files from previous processes are never announced as blocks.
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasPrefix(e.Name(), ".block-") {
 			if err := os.Remove(filepath.Join(n.StorageDir, e.Name())); err != nil {
-				log.Printf("limpiar temporal: %v", err)
+				log.Printf("clean temporary file: %v", err)
 			}
 		}
 	}
 	go n.controlLoop(context.Background())
-	log.Printf("DataNode %s en %s, almacenamiento=%s, capacidad=%d", n.ID, n.Addr, n.StorageDir, n.Capacity)
+	log.Printf("DataNode %s on %s, storage=%s, capacity=%d", n.ID, n.Addr, n.StorageDir, n.Capacity)
 	log.Fatal(common.Serve(n.Addr, n.routes(), n.Config))
 }
 

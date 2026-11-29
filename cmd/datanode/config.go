@@ -17,7 +17,7 @@ func loadNode() (*Node, error) {
 	}
 	capacity, err := strconv.ParseInt(common.Env("CAPACITY_BYTES", "1073741824"), 10, 64)
 	if err != nil || capacity < maxBlockSize {
-		return nil, errors.New("CAPACITY_BYTES debe ser un entero >= 67108864")
+		return nil, errors.New("CAPACITY_BYTES must be an integer >= 67108864")
 	}
 	scheme := "https"
 	if cfg.Insecure {
@@ -38,7 +38,7 @@ func loadNode() (*Node, error) {
 		n.ControlURLs = append(n.ControlURLs, base)
 	}
 	if n.ID == "" || n.validURL(n.URL) != nil {
-		return nil, errors.New("NODE_ID y ADVERTISE_URL válidos requeridos")
+		return nil, errors.New("valid NODE_ID and ADVERTISE_URL are required")
 	}
 	return n, nil
 }
@@ -46,10 +46,10 @@ func loadNode() (*Node, error) {
 func (n *Node) validURL(base string) error {
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return errors.New("URL de nodo no válida")
+		return errors.New("invalid node URL")
 	}
 	if u.Scheme != "https" && !(n.Config.Insecure && u.Scheme == "http") {
-		return errors.New("la URL requiere HTTPS (HTTP sólo con DFSHA_INSECURE=true)")
+		return errors.New("the URL must use HTTPS (HTTP only with DFSHA_INSECURE=true)")
 	}
 	return nil
 }

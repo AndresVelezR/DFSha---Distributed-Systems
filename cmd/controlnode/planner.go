@@ -5,13 +5,13 @@ import (
 	"sort"
 )
 
-// Este archivo contiene las decisiones de particionamiento y ubicación.
-// Son funciones puras: no tocan HTTP ni el estado del Server, así que se
-// pueden probar de forma aislada.
+// This file holds the partitioning and placement decisions. They are pure
+// functions: they touch neither HTTP nor the Server state, so they can be
+// tested in isolation.
 
-// chooseBlockSize aplica la fórmula del Hito 1 [N3]:
+// chooseBlockSize applies the Milestone 1 formula [N3]:
 // B = clamp(Min, fileSize / (BlocksPerNode · nodeCount), Max),
-// redondeado a la potencia de dos inferior.
+// rounded down to a power of two.
 func chooseBlockSize(fileSize int64, nodeCount int, sizing BlockSizing) int64 {
 	if fileSize <= 0 || nodeCount <= 0 {
 		return sizing.Min
@@ -27,8 +27,8 @@ func chooseBlockSize(fileSize int64, nodeCount int, sizing BlockSizing) int64 {
 	return max(powerOfTwo, sizing.Min)
 }
 
-// numberOfBlocks es cuántos bloques de blockSize hacen falta para size bytes.
-// Un archivo vacío ocupa un bloque vacío, para que igual tenga metadatos.
+// numberOfBlocks is how many blocks of blockSize are needed for size bytes.
+// An empty file takes one empty block so it still has metadata.
 func numberOfBlocks(size, blockSize int64) int {
 	if size == 0 {
 		return 1
@@ -36,8 +36,8 @@ func numberOfBlocks(size, blockSize int64) int {
 	return int((size + blockSize - 1) / blockSize)
 }
 
-// blockSizes devuelve el tamaño de cada bloque: todos miden blockSize salvo
-// el último, que lleva el resto.
+// blockSizes returns the size of each block: all are blockSize except the
+// last one, which holds the remainder.
 func blockSizes(size, blockSize int64) []int64 {
 	sizes := make([]int64, numberOfBlocks(size, blockSize))
 	for i := range sizes {
@@ -46,14 +46,14 @@ func blockSizes(size, blockSize int64) []int64 {
 	return sizes
 }
 
-// copiesPerBlock decide cuántas copias lleva cada bloque, según el Hito 1 [N4]:
-//   - target: el factor configurado, pero nunca mayor que registered-1 (N-1),
-//     para que siempre exista un DataNode donde rehacer una copia perdida.
-//   - copies: las copias que realmente se pueden guardar ahora. Si hay menos
-//     DataNodes vivos que target, se guardan las posibles en vez de rechazar
-//     la escritura ("Qué pasa al quitar un nodo").
+// copiesPerBlock decides how many copies each block gets, per Milestone 1 [N4]:
+//   - target: the configured factor, but never more than registered-1 (N-1),
+//     so there is always a DataNode where a lost copy can be rebuilt.
+//   - copies: the copies that can actually be stored now. If fewer DataNodes
+//     are alive than target, it stores as many as possible instead of
+//     rejecting the write ("What happens when a node is removed").
 //
-// Nunca devuelve menos de 1 copia mientras haya al menos un nodo vivo.
+// It never returns fewer than 1 copy while at least one node is alive.
 func copiesPerBlock(configured, registered, alive int) (target, copies int) {
 	target = min(configured, registered-1)
 	target = max(target, 1)
@@ -61,17 +61,17 @@ func copiesPerBlock(configured, registered, alive int) (target, copies int) {
 	return target, copies
 }
 
-// placeBlocks asigna destinos a cada bloque con la heurística voraz del
-// Hito 1 [N5]: cada copia va al DataNode con menor ocupación relativa que
-// todavía quede por debajo de fullThreshold después de recibirla.
+// placeBlocks assigns targets to each block using the greedy heuristic from
+// Milestone 1 [N5]: each copy goes to the DataNode with the lowest relative
+// usage that still stays below fullThreshold after receiving it.
 //
-// La ocupación se actualiza mientras se arma el plan ("carga virtual") para
-// que los bloques de una misma subida no caigan todos en los mismos nodos.
-// Las copias de un mismo bloque siempre quedan en DataNodes distintos y los
-// empates se resuelven por node_id para que el plan sea reproducible.
+// Usage is updated while the plan is built ("virtual load") so the blocks of
+// a single upload do not all land on the same nodes. Copies of the same block
+// always go to different DataNodes, and ties are broken by node_id so the plan
+// is reproducible.
 //
-// Devuelve false si algún bloque no consigue todas sus copias: el archivo no
-// cabe y se rechaza antes de empezar a subirlo.
+// It returns false if any block cannot get all its copies: the file does not
+// fit and is rejected before the upload starts.
 func placeBlocks(nodes []*NodeInfo, sizes []int64, copies int, fullThreshold float64) ([]BlockPlan, bool) {
 	used := make(map[string]int64, len(nodes))
 	for _, n := range nodes {

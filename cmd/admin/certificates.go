@@ -24,7 +24,7 @@ func renewCertificate(out, hosts string) error {
 		}
 		p, _ := pem.Decode(b)
 		if p == nil {
-			return nil, fmt.Errorf("PEM inválido %s", name)
+			return nil, fmt.Errorf("invalid PEM %s", name)
 		}
 		return p.Bytes, nil
 	}

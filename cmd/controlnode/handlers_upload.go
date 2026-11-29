@@ -14,7 +14,7 @@ import (
 	"dfsha/internal/common"
 )
 
-// newRandomID sirve tanto para reservas de subida como para archivos abiertos.
+// newRandomID is used for both upload reservations and open file handles.
 func newRandomID() string {
 	b := make([]byte, 16)
 	if _, e := rand.Read(b); e != nil {
@@ -23,10 +23,10 @@ func newRandomID() string {
 	return hex.EncodeToString(b)
 }
 
-// attachUploadWriteTokens agrega a cada destino del plan un permiso de escritura firmado,
-// válido solo en ese DataNode, hasta que venza la reserva y para bloques de
-// hasta block_size. Con él el cliente escribe en el DataNode sin que este
-// tenga que consultar al ControlNode.
+// attachUploadWriteTokens adds a signed write permission to every target in
+// the plan, valid only on that DataNode, until the reservation expires and for
+// blocks of up to block_size. With it the client writes to the DataNode without
+// the DataNode having to call the ControlNode.
 func (s *Server) attachUploadWriteTokens(upload *UploadSession) {
 	for i := range upload.Blocks {
 		for j := range upload.Blocks[i].Targets {
@@ -36,10 +36,10 @@ func (s *Server) attachUploadWriteTokens(upload *UploadSession) {
 	}
 }
 
-// uploadPlan es el inicio de una subida (open + lock del Hito 1): valida la
-// ruta, reserva el archivo para un solo escritor, calcula el tamaño de bloque
-// y decide en qué DataNodes va cada copia. El archivo todavía no existe para
-// nadie: solo aparece con el commit.
+// uploadPlan starts an upload (open + lock from Milestone 1): it validates the
+// path, reserves the file for a single writer, computes the block size and
+// decides which DataNodes hold each copy. The file is not visible to anyone
+// yet: it only appears after the commit.
 func (s *Server) uploadPlan(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		Path   string
@@ -55,17 +55,17 @@ func (s *Server) uploadPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Size < 0 || !common.ValidID(q.SHA256) {
-		fail(w, 400, "size>=0 y sha256 hexadecimal obligatorios")
+		fail(w, 400, "size>=0 and a hexadecimal sha256 are required")
 		return
 	}
 	u := owner(r)
 	v := s.state()
 	if !v.Dirs[key(u, path.Dir(p))] {
-		fail(w, 404, "padre no existe")
+		fail(w, 404, "parent directory not found")
 		return
 	}
 	if v.Dirs[key(u, p)] {
-		fail(w, 409, "ruta es directorio")
+		fail(w, 409, "path is a directory")
 		return
 	}
 	if q.Handle != "" {
@@ -77,23 +77,23 @@ func (s *Server) uploadPlan(w http.ResponseWriter, r *http.Request) {
 		h.ExpiresAt = time.Now().Add(s.cfg.WriteLeaseTTL)
 	}
 	if reserved(v, u, p, q.Handle) {
-		fail(w, 409, "reserva activa para ruta")
+		fail(w, 409, "path already has an active reservation")
 		return
 	}
 	nodes := s.aliveNodes()
 	if len(nodes) == 0 {
-		fail(w, 503, "no hay DataNodes vivos")
+		fail(w, 503, "no live DataNodes")
 		return
 	}
 	bs := chooseBlockSize(q.Size, len(nodes), s.cfg.BlockSizing)
 	sizes := blockSizes(q.Size, bs)
 	if len(sizes) > maxBlocksPerFile {
-		fail(w, 413, "el archivo produce demasiados bloques")
+		fail(w, 413, "file would produce too many blocks")
 		return
 	}
 	_, copies := copiesPerBlock(s.cfg.ReplicationFactor, len(s.nodes), len(nodes))
-	// Las subidas en curso todavía no aparecen en el disco de los DataNodes:
-	// se suman a su ocupación para no prometer dos veces el mismo espacio.
+	// In-progress uploads are not on the DataNodes' disks yet: they are added
+	// to their usage so the same space is never promised twice.
 	for _, other := range v.Uploads {
 		if time.Now().Before(other.ExpiresAt) {
 			for _, b := range other.Blocks {
@@ -109,7 +109,7 @@ func (s *Server) uploadPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plans, ok := placeBlocks(nodes, sizes, copies, s.cfg.FullThreshold)
 	if !ok {
-		fail(w, 507, "no hay espacio suficiente en los DataNodes")
+		fail(w, 507, "not enough space on the DataNodes")
 		return
 	}
 	up := &UploadSession{UploadID: newRandomID(), Owner: u, Path: p, Size: q.Size, SHA256: q.SHA256, BlockSize: bs, NBlocks: len(sizes), ExpiresAt: time.Now().Add(s.cfg.WriteLeaseTTL), Blocks: plans, Handle: q.Handle}
@@ -121,8 +121,8 @@ func (s *Server) uploadPlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, up)
 }
 
-// uploadRenew extiende la reserva mientras el cliente sigue subiendo. Si el
-// cliente muere deja de renovarla y la reserva vence sola.
+// uploadRenew extends the reservation while the client keeps uploading. If
+// the client dies it stops renewing and the reservation expires on its own.
 func (s *Server) uploadRenew(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		UploadID string `json:"upload_id"`
@@ -133,7 +133,7 @@ func (s *Server) uploadRenew(w http.ResponseWriter, r *http.Request) {
 	v := s.state()
 	up := v.Uploads[q.UploadID]
 	if up == nil || up.Owner != owner(r) || time.Now().After(up.ExpiresAt) {
-		fail(w, 410, "reserva vencida")
+		fail(w, 410, "reservation expired")
 		return
 	}
 	up.ExpiresAt = time.Now().Add(s.cfg.WriteLeaseTTL)
@@ -147,9 +147,9 @@ func (s *Server) uploadRenew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, up)
 }
 
-// verifyBlock le pregunta al DataNode, con un HEAD, si tiene el bloque íntegro
-// y del tamaño esperado. Si se indica expectedUploader, además exige que esa cuenta
-// haya subido el bloque a ese nodo.
+// verifyBlock asks the DataNode, with a HEAD request, whether it holds the
+// block intact and with the expected size. If expectedUploader is set, it also
+// requires that account to have uploaded the block to that node.
 func (s *Server) verifyBlock(node *NodeInfo, block StoredBlock, expectedUploader ...string) bool {
 	headers := map[string]string{}
 	if len(expectedUploader) > 0 {
@@ -163,11 +163,11 @@ func (s *Server) verifyBlock(node *NodeInfo, block StoredBlock, expectedUploader
 	return resp.StatusCode == 200 && resp.Header.Get("X-Block-SHA256") == block.BlockID && resp.Header.Get("Content-Length") == strconv.FormatInt(block.Size, 10)
 }
 
-// uploadCommit publica el archivo. Antes de confiar en lo que dice el
-// cliente, pregunta a cada DataNode del plan si tiene la copia íntegra y si
-// fue esta cuenta quien la subió. Publica el manifiesto por Raft si cada
-// bloque tiene al menos una copia verificada. Repetir el commit con el mismo
-// upload_id es seguro.
+// uploadCommit publishes the file. Instead of trusting the client, it asks
+// every DataNode in the plan whether it holds an intact copy and whether this
+// account uploaded it. The manifest is published through Raft if every block
+// has at least one verified copy. Retrying the commit with the same upload_id
+// is safe.
 func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		UploadID string        `json:"upload_id"`
@@ -181,11 +181,11 @@ func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 	v := s.state()
 	if f := v.Completed[q.UploadID]; f != nil {
 		if f.Owner != u {
-			fail(w, 403, "subida de otro usuario")
+			fail(w, 403, "upload belongs to another user")
 			return
 		}
 		if q.SHA256 != f.SHA256 {
-			fail(w, 409, "commit distinto")
+			fail(w, 409, "conflicting commit")
 			return
 		}
 		writeJSON(w, 200, map[string]any{"status": "publicado", "path": f.Path, "idempotent": true})
@@ -193,11 +193,11 @@ func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 	}
 	up := v.Uploads[q.UploadID]
 	if up == nil || up.Owner != u || time.Now().After(up.ExpiresAt) {
-		fail(w, 410, "reserva inválida o vencida")
+		fail(w, 410, "invalid or expired reservation")
 		return
 	}
 	if len(q.Blocks) != up.NBlocks || q.SHA256 != up.SHA256 {
-		fail(w, 409, "tamaño de manifiesto o SHA inválido")
+		fail(w, 409, "invalid manifest size or SHA")
 		return
 	}
 	sort.Slice(q.Blocks, func(i, j int) bool { return q.Blocks[i].Index < q.Blocks[j].Index })
@@ -205,7 +205,7 @@ func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 	for i := range q.Blocks {
 		b := &q.Blocks[i]
 		if b.Index != i || b.Size != expected[i] || !common.ValidID(b.BlockID) {
-			fail(w, 409, fmt.Sprintf("bloque %d inválido", i))
+			fail(w, 409, fmt.Sprintf("invalid block %d", i))
 			return
 		}
 		verified := []string{}
@@ -215,20 +215,20 @@ func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 				verified = append(verified, t.Node)
 			}
 		}
-		// Como define el Hito 1, si un destino cayó durante la subida se
-		// publican las copias que sí quedaron y la reparación repone las que
-		// faltan. Un bloque sin ninguna copia verificada impide publicar.
+		// As defined in Milestone 1, if a target went down during the upload the
+		// surviving copies are published and repair restores the missing ones.
+		// A block with no verified copy blocks the publication.
 		if len(verified) == 0 {
-			fail(w, 409, fmt.Sprintf("el bloque %d no está en ningún DataNode del plan", i))
+			fail(w, 409, fmt.Sprintf("block %d is not on any DataNode in the plan", i))
 			return
 		}
 		if len(verified) < len(up.Blocks[i].Targets) {
-			log.Printf("bloque %d de %s publicado con %d de %d copias; la reparación completa las demás", i, up.Path, len(verified), len(up.Blocks[i].Targets))
+			log.Printf("block %d of %s published with %d of %d copies; repair will restore the rest", i, up.Path, len(verified), len(up.Blocks[i].Targets))
 		}
 		b.StoredOn = verified
 	}
 	if time.Now().After(up.ExpiresAt) {
-		fail(w, 410, "reserva vencida durante verificación")
+		fail(w, 410, "reservation expired during verification")
 		return
 	}
 	f := &FileMeta{Path: up.Path, Owner: u, Size: up.Size, SHA256: up.SHA256, BlockSize: up.BlockSize, Blocks: q.Blocks, CreatedAt: time.Now()}
@@ -244,8 +244,8 @@ func (s *Server) uploadCommit(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// uploadAbort libera la reserva. Los bloques ya subidos quedan huérfanos y
-// los borra el mantenimiento.
+// uploadAbort releases the reservation. Blocks already uploaded become
+// orphans and are removed by maintenance.
 func (s *Server) uploadAbort(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		UploadID string `json:"upload_id"`
@@ -260,7 +260,7 @@ func (s *Server) uploadAbort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if up.Owner != owner(r) {
-		fail(w, 403, "subida de otro usuario")
+		fail(w, 403, "upload belongs to another user")
 		return
 	}
 	delete(v.Uploads, q.UploadID)

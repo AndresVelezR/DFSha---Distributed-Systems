@@ -337,17 +337,17 @@ func TestReportsReachEveryControlAndTolerateFollower(t *testing.T) {
 	}
 }
 
-// El inventario reutiliza la verificación de un bloque mientras su archivo no
-// cambie, pero vuelve a verificar y excluye una copia alterada en disco.
+// The inventory reuses a block's verification while its file is unchanged,
+// but verifies again and excludes a copy tampered with on disk.
 func TestInventoryReverifiesChangedBlock(t *testing.T) {
 	n := testNode(t, "dn-01")
-	content := []byte("bloque que luego se altera en disco")
+	content := []byte("block that is later tampered with on disk")
 	id := hashID(content)
 	if _, err := n.store(id, content); err != nil {
 		t.Fatal(err)
 	}
 	if blocks, used := n.localInventory(); len(blocks) != 1 || used != int64(len(content)) {
-		t.Fatalf("inventario inicial: %v %d", blocks, used)
+		t.Fatalf("initial inventory: %v %d", blocks, used)
 	}
 	path := filepath.Join(n.StorageDir, id)
 	sealed, err := os.ReadFile(path)
@@ -363,16 +363,16 @@ func TestInventoryReverifiesChangedBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if blocks, used := n.localInventory(); len(blocks) != 0 || used != 0 {
-		t.Fatalf("el bloque alterado siguió en el inventario: %v %d", blocks, used)
+		t.Fatalf("tampered block stayed in the inventory: %v %d", blocks, used)
 	}
 }
 
-// El líder pregunta la autoría y hace HEAD con un tiempo límite mientras el
-// DataNode puede estar ocupado escribiendo o haciendo inventario: ninguna de
-// las dos respuestas debe esperar al candado de almacenamiento.
+// The leader asks for ownership and sends HEAD with a timeout while the
+// DataNode may be busy writing or taking inventory: neither answer may wait
+// for the storage lock.
 func TestOwnershipAndHeadDoNotWaitForStorageLock(t *testing.T) {
 	n := testNode(t, "dn-01")
-	content := []byte("bloque recién subido")
+	content := []byte("freshly uploaded block")
 	id := hashID(content)
 	if _, err := n.store(id, content); err != nil {
 		t.Fatal(err)
@@ -395,15 +395,15 @@ func TestOwnershipAndHeadDoNotWaitForStorageLock(t *testing.T) {
 			t.Fatalf("cabeceras: %v", got.Header())
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("HEAD esperó al candado de almacenamiento")
+		t.Fatal("HEAD waited for the storage lock")
 	}
 }
 
-// El heartbeat calcula la ocupación con el inventario; no debe esperar a que
-// termine una escritura, o el líder daría por caído a un nodo ocupado.
+// The heartbeat computes usage from the inventory; it must not wait for a
+// write to finish, or the leader would consider a busy node dead.
 func TestHeartbeatInventoryDoesNotWaitForWrites(t *testing.T) {
 	n := testNode(t, "dn-01")
-	content := []byte("bloque")
+	content := []byte("block")
 	if _, err := n.store(hashID(content), content); err != nil {
 		t.Fatal(err)
 	}
@@ -417,6 +417,6 @@ func TestHeartbeatInventoryDoesNotWaitForWrites(t *testing.T) {
 			t.Fatalf("used=%d", used)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("el inventario del heartbeat esperó al candado de escritura")
+		t.Fatal("heartbeat inventory waited for the write lock")
 	}
 }

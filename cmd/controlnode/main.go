@@ -19,12 +19,12 @@ func main() {
 		log.Fatal(e)
 	}
 	if e = json.Unmarshal(b, &s.users); e != nil || len(s.users) == 0 {
-		log.Fatal("users.json inválido o vacío")
+		log.Fatal("users.json is invalid or empty")
 	}
 	if e = s.startRaft(); e != nil {
 		log.Fatal(e)
 	}
 	go s.maintenanceLoop()
-	log.Printf("ControlNode %s en %s", cfg.NodeID, cfg.Addr)
+	log.Printf("ControlNode %s listening on %s", cfg.NodeID, cfg.Addr)
 	log.Fatal(common.Serve(cfg.Addr, s.routes(), cfg.Security))
 }

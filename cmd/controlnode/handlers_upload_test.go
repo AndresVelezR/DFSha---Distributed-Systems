@@ -127,10 +127,10 @@ func TestFSMRoundTrip(t *testing.T) {
 	}
 }
 
-// Si un destino cayó durante la subida, el bloque se publica con las copias
-// que sí quedaron (Hito 1). Sin ninguna copia verificada no se publica.
+// If a target went down during the upload, the block is published with the
+// copies that survived (Milestone 1). With no verified copy it is not published.
 func TestCommitPublishesAvailableCopies(t *testing.T) {
-	content := []byte("bloque")
+	content := []byte("block")
 	id := fmt.Sprintf("%x", sha256.Sum256(content))
 	dn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Block-SHA256", id)
@@ -148,6 +148,6 @@ func TestCommitPublishesAvailableCopies(t *testing.T) {
 		t.Fatal(r.Code, r.Body)
 	}
 	if got := s.state().Files[key("demo", "/a")].Blocks[0].StoredOn; len(got) != 1 || got[0] != "a" {
-		t.Fatalf("stored_on=%v, se esperaba solo la copia verificada [a]", got)
+		t.Fatalf("stored_on=%v, expected only the verified copy [a]", got)
 	}
 }

@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 )
 
-// Conocer el SHA-256 de un bloque no prueba que se tenga su contenido. Por eso
-// el DataNode anota qué cuenta subió cada bloque, y el ControlNode lo revisa
-// antes de publicar un archivo. Las copias de reparación no cambian autoría.
+// Knowing a block's SHA-256 does not prove having its content. That is why
+// the DataNode records which account uploaded each block, and the ControlNode
+// checks it before publishing a file. Repair copies do not change ownership.
 func (n *Node) ownerPath(id, user string) string {
 	return filepath.Join(n.StorageDir, ".owners", id, hashID([]byte(user)))
 }
@@ -29,8 +29,8 @@ func (n *Node) recordOwner(id, user string) error {
 	return f.Close()
 }
 
-// hasOwner tiene su propio candado: no debe esperar a una escritura o a un
-// inventario en curso, porque el líder lo consulta con un tiempo límite.
+// hasOwner has its own lock: it must not wait for an in-flight write or
+// inventory, because the leader queries it with a timeout.
 func (n *Node) hasOwner(id, user string) bool {
 	n.ownersMu.Lock()
 	defer n.ownersMu.Unlock()

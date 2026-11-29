@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// health es público: dice qué rol tiene este ControlNode y quién es el líder.
+// health is public: it reports this ControlNode's role and who the leader is.
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	s.op.Lock()
 	defer s.op.Unlock()
@@ -29,8 +29,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"nodes": nodes, "files": files, "raft": s.raft.Stats(), "replication_factor": s.cfg.ReplicationFactor})
 }
 
-// clusterRegister da de alta un DataNode o actualiza su ocupación. Un nodo
-// nuevo solo tiene que arrancar y llamar aquí: así crece el clúster.
+// clusterRegister registers a DataNode or updates its usage. A new node only
+// has to start and call this endpoint: that is how the cluster grows.
 func (s *Server) clusterRegister(w http.ResponseWriter, r *http.Request) {
 	var q NodeInfo
 	if !decode(w, r, &q) {
@@ -42,7 +42,7 @@ func (s *Server) clusterRegister(w http.ResponseWriter, r *http.Request) {
 		scheme = "http"
 	}
 	if q.NodeID == "" || len(q.NodeID) > 100 || strings.ContainsAny(q.NodeID, "/\\:@") || e != nil || u.Scheme != scheme || u.Host == "" || u.User != nil || u.Path != "" || q.Capacity < 1 || q.Used < 0 || q.Used > q.Capacity {
-		fail(w, 400, "registro inválido: id,url,capacity,used")
+		fail(w, 400, "invalid registration: id,url,capacity,used")
 		return
 	}
 	if old := s.nodes[q.NodeID]; old != nil {
@@ -53,9 +53,9 @@ func (s *Server) clusterRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"status": "registered", "node_id": q.NodeID})
 }
 
-// clusterHeartbeat es la señal de vida periódica. Lleva los mismos datos que
-// el registro, así que un líder recién elegido conoce al nodo con el primer
-// heartbeat que recibe.
+// clusterHeartbeat is the periodic liveness signal. It carries the same data
+// as the registration, so a newly elected leader learns about the node from
+// the first heartbeat it receives.
 func (s *Server) clusterHeartbeat(w http.ResponseWriter, r *http.Request) { s.clusterRegister(w, r) }
 func (s *Server) clusterBlockReport(w http.ResponseWriter, r *http.Request) {
 	var q struct {
@@ -70,7 +70,7 @@ func (s *Server) clusterBlockReport(w http.ResponseWriter, r *http.Request) {
 	}
 	n := s.nodes[q.NodeID]
 	if n == nil {
-		fail(w, 404, "registrar primero")
+		fail(w, 404, "register first")
 		return
 	}
 	n.Blocks = map[string]int64{}
